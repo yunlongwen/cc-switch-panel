@@ -1,0 +1,23 @@
+[Unit]
+Description=CC Switch Studio
+After=network.target
+
+[Service]
+Type=simple
+User=ccswitch
+Group=ccswitch
+WorkingDirectory=/srv/ccswitch-panel
+EnvironmentFile=/etc/ccswitch-panel/panel.env
+ExecStart=/usr/bin/python3 -m uvicorn app:app --host 127.0.0.1 --port 9820 --workers 1
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+# Replace the Codex path if CODEX_HOME is different; supported Codex save/apply
+# operations need write access to the configured config.toml.
+ReadWritePaths=/var/lib/ccswitch /home/ccswitch/.codex
+
+[Install]
+WantedBy=multi-user.target
