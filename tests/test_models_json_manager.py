@@ -1,4 +1,5 @@
 import json
+import pytest
 
 import models_json_manager as mgr
 
@@ -75,3 +76,112 @@ def test_corrupted_models_file_is_rebuilt(tmp_path):
     mgr.merge_provider(models, own, 'glm', ['glm-5.4'])
     data = json.loads(models.read_text())
     assert [e['slug'] for e in data['models']] == ['glm-5.4']
+
+
+def test_push_and_delete_preserve_manual_collisions_and_catalog_fields(tmp_path):
+    models, own = tmp_path / 'models.json', tmp_path / 'ownership.json'
+    original = {'revision': {'external': 4}, 'models': [{'slug': 'shared', 'custom': True}]}
+    models.write_text(json.dumps(original))
+    mgr.merge_provider(models, own, 'first', ['shared', 'new'])
+    mgr.merge_provider(models, own, 'second', ['shared', 'new'])
+    assert mgr.remove_provider(models, own, 'first')['removed'] == []
+    assert mgr.remove_provider(models, own, 'second')['removed'] == ['new']
+    assert json.loads(models.read_text()) == original
+
+
+def test_legacy_claims_remain_ambiguous_after_repeated_push(tmp_path):
+    models, own = tmp_path / 'models.json', tmp_path / 'ownership.json'
+    original = {'models': [mgr._entry('unknown-origin')]}
+    models.write_text(json.dumps(original))
+    own.write_text(json.dumps({'old': ['unknown-origin']}))
+    mgr.merge_provider(models, own, 'old', ['unknown-origin', 'new'])
+    mgr.merge_provider(models, own, 'other', ['unknown-origin'])
+    assert mgr.remove_provider(models, own, 'old')['removed'] == ['new']
+    assert mgr.remove_provider(models, own, 'other')['removed'] == []
+    assert json.loads(models.read_text()) == original
+
+
+def test_user_edits_to_a_managed_entry_survive_cleanup(tmp_path):
+    models, own = tmp_path / 'models.json', tmp_path / 'ownership.json'
+    mgr.merge_provider(models, own, 'first', ['edited'])
+    data = json.loads(models.read_text())
+    data['models'][0]['custom'] = 'hand-edited'
+    models.write_text(json.dumps(data))
+    mgr.merge_provider(models, own, 'second', ['edited'])
+    mgr.remove_provider(models, own, 'first')
+    assert mgr.remove_provider(models, own, 'second')['removed'] == []
+    assert json.loads(models.read_text()) == data
+
+
+def test_push_can_retry_after_ownership_write_failure(tmp_path, monkeypatch):
+    models, own = tmp_path / 'models.json', tmp_path / 'ownership.json'
+    real_replace = mgr.os.replace
+    def fail_ownership_write(src, dst):
+        if dst == own:
+            raise PermissionError('cannot replace sidecar')
+        real_replace(src, dst)
+    with monkeypatch.context() as m:
+        m.setattr(mgr.os, 'replace', fail_ownership_write)
+        with pytest.raises(PermissionError):
+            mgr.merge_provider(models, own, 'first', ['new'])
+    assert not models.exists()
+    mgr.merge_provider(models, own, 'first', ['new'])
+    assert mgr.remove_provider(models, own, 'first')['removed'] == ['new']
+
+
+def test_failed_catalog_write_does_not_claim_later_manual_entry(tmp_path, monkeypatch):
+    models, own = tmp_path / 'models.json', tmp_path / 'ownership.json'
+    mgr.merge_provider(models, own, 'first', ['existing'])
+    real_replace = mgr.os.replace
+    def fail_catalog_write(src, dst):
+        if dst == models:
+            raise PermissionError('cannot replace catalog')
+        real_replace(src, dst)
+    with monkeypatch.context() as m:
+        m.setattr(mgr.os, 'replace', fail_catalog_write)
+        with pytest.raises(PermissionError):
+            mgr.merge_provider(models, own, 'first', ['new'])
+    data = json.loads(models.read_text())
+    data['models'].append(mgr._entry('new'))
+    models.write_text(json.dumps(data))
+    assert mgr.remove_provider(models, own, 'first')['removed'] == ['existing']
+    assert json.loads(models.read_text())['models'] == [mgr._entry('new')]
+
+
+@pytest.mark.parametrize('operation', ['merge', 'remove'])
+def test_interrupted_pair_does_not_leave_permission_to_delete_manual_model(tmp_path, monkeypatch, operation):
+    models, own = tmp_path / 'models.json', tmp_path / 'ownership.json'
+    if operation == 'remove':
+        mgr.merge_provider(models, own, 'first', ['same'])
+    real_replace = mgr.os.replace
+    def interrupt_after_replace(src, dst):
+        real_replace(src, dst)
+        raise SystemExit('process terminated after first replacement')
+    with monkeypatch.context() as m:
+        m.setattr(mgr.os, 'replace', interrupt_after_replace)
+        with pytest.raises(SystemExit):
+            if operation == 'remove':
+                mgr.remove_provider(models, own, 'first')
+            else:
+                mgr.merge_provider(models, own, 'first', ['same'])
+    manual = {'models': [mgr._entry('same')]}
+    models.write_text(json.dumps(manual))
+    assert mgr.remove_provider(models, own, 'first')['removed'] == []
+    assert json.loads(models.read_text()) == manual
+
+
+def test_cleanup_retains_catalog_when_ownership_write_fails(tmp_path, monkeypatch):
+    models, own = tmp_path / 'models.json', tmp_path / 'ownership.json'
+    mgr.merge_provider(models, own, 'first', ['same'])
+    original = models.read_bytes()
+    real_replace = mgr.os.replace
+    def fail_ownership_write(src, dst):
+        if dst == own:
+            raise PermissionError('cannot replace sidecar')
+        real_replace(src, dst)
+    with monkeypatch.context() as m:
+        m.setattr(mgr.os, 'replace', fail_ownership_write)
+        with pytest.raises(PermissionError):
+            mgr.remove_provider(models, own, 'first')
+    assert models.read_bytes() == original
+    assert mgr.remove_provider(models, own, 'first')['removed'] == ['same']

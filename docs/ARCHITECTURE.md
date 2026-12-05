@@ -6,6 +6,7 @@
 - `panel_settings.py` parses environment-backed filesystem and origin settings without creating files or reading credentials.
 - `runtime_info.py` produces an API capability snapshot and a build identity from source inputs.
 - `model_catalog.py`, `codex_diagnostics.py`, and `codex_connection_validation.py` isolate catalog persistence, read-only configuration checks, and bounded upstream model validation.
+- `models_json_manager.py` merges discovered models into the Codex picker. A separate ownership file records which entries the panel can remove after their last owning connection is deleted.
 - `ui/shell.html`, `static/app.css`, and `static/app.js` are built into `index.html`; `scripts/build_frontend.py` also updates `runtime-build.json`.
 - `scripts/doctor.py` is a read-only local diagnostic. `scripts/export_source.py` packages only an explicit source allowlist after build and license checks.
 

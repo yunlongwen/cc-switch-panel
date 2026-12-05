@@ -7,16 +7,11 @@ import subprocess
 import sys
 import tarfile
 
-import pytest
+from runtime_info import BUILD_SOURCES
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD_SOURCES = (
-    'app.py', 'runtime_info.py', 'panel_settings.py', 'model_catalog.py',
-    'codex_diagnostics.py', 'codex_connection_validation.py',
-    'scripts/build_frontend.py', 'ui/shell.html', 'static/app.css', 'static/app.js',
-)
 EXPORT_FILES = (
-    'AGENTS.md', 'DESIGN.md', 'README.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md',
+    'AGENTS.md', 'DESIGN.md', 'README.md', 'README_ZH.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md',
     'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', '.gitignore', '.env.example',
     'requirements.txt', 'requirements-dev.txt', 'Makefile', 'app.py', 'runtime_info.py',
     'panel_settings.py', 'model_catalog.py', 'codex_diagnostics.py',
@@ -242,6 +237,7 @@ def test_export_is_deterministic_and_excludes_local_state(tmp_path):
         text = '\n'.join(archive.extractfile(name).read().decode('utf-8', 'ignore')
                          for name in names if archive.getmember(name).isfile())
     assert 'cc-switch-panel/README.md' in names
+    assert 'cc-switch-panel/README_ZH.md' in names
     assert 'cc-switch-panel/AGENTS.md' not in names
     assert not any(name.startswith('cc-switch-panel/tools/superpowers/') for name in names)
     assert 'cc-switch-panel/tools/superpowers-source.json' not in names
@@ -324,10 +320,9 @@ def test_export_rejects_symlinked_output_directory(tmp_path):
     assert not (outside / 'source.tar.gz').exists()
 
 
-def test_exported_archive_extracts_and_rebuilds_frontend(tmp_path):
-    script = make_export_project(tmp_path / 'source')
+def test_exported_archive_imports_backend_and_rebuilds_frontend(tmp_path):
     archive_path = tmp_path / 'archives/source.tar.gz'
-    result = run_export(script, tmp_path / 'source', archive_path)
+    result = run_export(ROOT / 'scripts/export_source.py', ROOT, archive_path)
     assert result.returncode == 0, result.stderr
 
     extracted = tmp_path / 'extracted'
@@ -335,10 +330,17 @@ def test_exported_archive_extracts_and_rebuilds_frontend(tmp_path):
     with tarfile.open(archive_path, 'r:gz') as archive:
         archive.extractall(extracted, filter='data')
     project = extracted / 'cc-switch-panel'
+    home = tmp_path / 'home'
+    home.mkdir()
+    env = {'HOME': str(home), 'CODEX_HOME': str(home / '.codex'), 'PATH': os.environ['PATH'],
+           'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1'}
+    result = subprocess.run([sys.executable, '-c', 'import app; assert app.RUNTIME_INFO["build_id"]'],
+                            cwd=project, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert (project / 'README_ZH.md').read_bytes() == (ROOT / 'README_ZH.md').read_bytes()
     subprocess.run([sys.executable, 'scripts/build_frontend.py'], cwd=project, check=True,
-                   capture_output=True, text=True)
+                   capture_output=True, text=True, env=env)
     result = subprocess.run([sys.executable, '-m', 'pytest', '-q', 'tests/test_ui_bundle.py'],
-                            cwd=project, capture_output=True, text=True,
-                            env={**os.environ, 'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1'})
+                            cwd=project, capture_output=True, text=True, env=env)
 
     assert result.returncode == 0, result.stdout + result.stderr

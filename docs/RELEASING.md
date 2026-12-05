@@ -4,8 +4,7 @@ CC Switch Panel is under active pre-release development. A public release must n
 
 ## Before a source release
 
-- [ ] Project maintainer selects and confirms a license for original project code.
-- [ ] Add the corresponding `LICENSE` file and verify that third-party notices remain separate.
+- [x] The project ships the MIT license in `LICENSE` and separate third-party notices in `THIRD_PARTY_NOTICES.md`.
 - [x] Keep optional development workflow source and local plugin/runtime records out of the application release.
 - [ ] Remove machine-local config, credentials, authentication files, generated databases and backups from the export.
 - [ ] Run `make check`, `make doctor`, and the isolated source-export tests.
@@ -13,7 +12,21 @@ CC Switch Panel is under active pre-release development. A public release must n
 - [ ] Review every included file and dependency for ownership and redistribution rights.
 - [ ] Update `CHANGELOG.md`, version metadata, installation instructions, and known limitations.
 
-`make source` refuses to generate the distribution archive until the project `LICENSE` exists and the build identity is current. The command creates a local review artifact only; it does not publish, upload, sign, or tag a release.
+Repeat the unchecked steps for each candidate. From the project root, build the archive and run its checks under a temporary home. Use the same Python environment and CLI on PATH as for the source checkout.
+
+```sh
+make check
+make source
+archive="$PWD/dist/cc-switch-panel-source.tar.gz"
+sha256sum "$archive"
+stage="$(mktemp -d)"
+mkdir "$stage/home"
+tar -xzf "$archive" -C "$stage"
+cd "$stage/cc-switch-panel"
+env -i PATH="$PATH" HOME="$stage/home" CODEX_HOME="$stage/home/.codex" make check
+```
+
+The extracted checks exercise the backend import, UI build and tests. For installation from the archive, start in the extracted directory and follow the virtual environment and service-account setup in the [quick start](../README.md#quick-start). Record the archive SHA-256 and the runtime build ID separately. The archive checksum covers the documentation and tests as well as application code.
 
 ## Before a deployment
 

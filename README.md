@@ -2,7 +2,7 @@
 
 English | [简体中文](README_ZH.md)
 
-A self-hosted web panel for managing cc-switch configuration. The product is Codex-first: it provides a dedicated model workspace and preserves the existing configuration database, while other Agents retain CLI-backed workflows and are expanded gradually.
+A self-hosted web panel for managing cc-switch configuration. Codex has a dedicated model workspace backed by the existing configuration database. The next milestone focuses on tools, MCP servers and Skills. Other Agents retain their CLI-backed workflows.
 
 > **License:** MIT — see [LICENSE](LICENSE). Built on top of [CC Switch](https://github.com/farion1231/cc-switch) (MIT); third-party components keep their own licenses, see [third-party notices](THIRD_PARTY_NOTICES.md).
 
@@ -22,6 +22,8 @@ A self-hosted web panel for managing cc-switch configuration. The product is Cod
 Current limitations include process-local coordination, one-worker deployment, no multi-user authorization model, no arbitrary shell, and differing feature support between Agents. See [roadmap](docs/ROADMAP.md) and [architecture](docs/ARCHITECTURE.md).
 
 ## Quick start
+
+For a source archive, extract `cc-switch-panel-source.tar.gz` and run the commands below from its `cc-switch-panel/` directory.
 
 Requirements: Python 3.11 or newer, Node.js 22 or newer, and a compatible cc-switch CLI with an existing user database.
 

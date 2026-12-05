@@ -32,6 +32,15 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Build and check
         run: make check
+      - name: Check extracted source archive
+        run: |
+          fixture="$(mktemp -d)"
+          trap 'rm -rf "$fixture"' EXIT
+          make source
+          tar -xzf dist/cc-switch-panel-source.tar.gz -C "$fixture"
+          mkdir "$fixture/home"
+          cd "$fixture/cc-switch-panel"
+          env -i PATH="$PATH" HOME="$fixture/home" CODEX_HOME="$fixture/home/.codex" make check
       - name: Read-only diagnostics with isolated fixture data
         run: |
           fixture="$(mktemp -d)"

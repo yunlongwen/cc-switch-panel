@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-自托管的 cc-switch 配置管理 Web 面板。产品以 Codex 为中心：提供专属的模型工作空间，完整保留既有配置数据库；其他 Agent 暂时保留 CLI 工作流，后续逐步扩展。
+自托管的 cc-switch 配置管理 Web 面板。Codex 拥有专属模型工作空间，沿用既有配置数据库。下一阶段聚焦工具、MCP 服务和 Skills，其他 Agent 继续使用已有的 CLI 工作流。
 
 > **许可：** MIT — 见 [LICENSE](LICENSE)。本项目基于 [CC Switch](https://github.com/farion1231/cc-switch)（MIT）构建；第三方组件遵循各自许可，见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
@@ -22,6 +22,8 @@
 当前限制：进程内协调、单 worker 部署、无多用户授权模型、不提供任意 shell、各 Agent 功能支持程度不同。详见[路线图](docs/ROADMAP.md)与[架构说明](docs/ARCHITECTURE.md)。
 
 ## 快速开始
+
+使用源码包时，请先解压 `cc-switch-panel-source.tar.gz`，进入解压后的 `cc-switch-panel/` 目录再运行以下命令。
 
 环境要求：Python 3.11+、Node.js 22+，以及一个已有用户数据库的可用 cc-switch CLI。
 

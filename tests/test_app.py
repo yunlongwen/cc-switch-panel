@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+import signal
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,6 +52,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(panel,'DB',str(path))
     monkeypatch.setattr(panel,'BACKUPS',tmp_path / 'backups')
     monkeypatch.setattr(panel,'CODEX_CONFIG',tmp_path / 'config.toml')
+    monkeypatch.setattr(panel,'MODELS_JSON',tmp_path / 'models.json')
+    monkeypatch.setattr(panel,'MODEL_OWNERSHIP',tmp_path / 'ownership.json')
     # This sandbox blocks cross-thread event-loop wakeups. Execute the ASGI
     # adapter's synchronous endpoints inline; database/CLI calls are unchanged.
     import anyio.to_thread
@@ -66,6 +69,70 @@ def test_agent_isolation_and_mask(client):
     detail=client.get('/api/providers/same?app=codex').json()
     assert detail['config']['auth']['OPENAI_API_KEY']==panel.MASK
     assert 'original-secret' not in client.get('/api/state').text
+
+
+def test_other_agent_delete_preserves_codex_models_with_same_provider_id(client):
+    panel.models_file.merge_provider(panel.MODELS_JSON, panel.MODEL_OWNERSHIP, 'same', ['managed'])
+    with patch.object(panel, 'run_pty', side_effect=delete_cli):
+        response = client.delete('/api/providers/same?app=claude')
+    assert response.status_code == 200
+    assert [e['slug'] for e in json.loads(panel.MODELS_JSON.read_text())['models']] == ['managed']
+
+
+def delete_cli(args, app, timeout):
+    with panel.database(True) as con:
+        con.execute('DELETE FROM providers WHERE app_type=? AND id=?', (app, args[-1]))
+    return 0, 'deleted'
+
+
+def test_delete_requires_provider_absence_before_cleaning_models(client):
+    panel.models_file.merge_provider(panel.MODELS_JSON, panel.MODEL_OWNERSHIP, 'same', ['managed'])
+    catalog = panel.MODELS_JSON.read_bytes()
+    ownership = panel.MODEL_OWNERSHIP.read_bytes()
+    with patch.object(panel, 'run_pty', return_value=(0, 'cancelled')):
+        response = client.delete('/api/providers/same?app=codex')
+    assert response.status_code == 409
+    assert '仍存在' in response.json()['error']
+    assert panel.MODELS_JSON.read_bytes() == catalog
+    assert panel.MODEL_OWNERSHIP.read_bytes() == ownership
+
+
+def test_signalled_pty_command_returns_signal_exit_code(tmp_path, monkeypatch):
+    executable = tmp_path / 'test-cli'
+    executable.write_text('#!/bin/sh\nkill -TERM "$$"\n')
+    executable.chmod(0o700)
+    monkeypatch.setattr(panel, 'CC', str(executable))
+    code, _ = panel.run_pty(['provider', 'delete', 'same'])
+    assert code == -signal.SIGTERM
+
+
+def test_delete_reports_partial_cleanup_and_accepts_retry(client):
+    panel.models_file.merge_provider(panel.MODELS_JSON, panel.MODEL_OWNERSHIP, 'same', ['managed'])
+    original = panel.MODEL_OWNERSHIP.read_bytes()
+    panel.MODEL_OWNERSHIP.write_text('invalid JSON')
+    with patch.object(panel, 'run_pty', side_effect=delete_cli) as cli:
+        response = client.delete('/api/providers/same?app=codex')
+        assert response.status_code == 200
+        assert '清理' in response.json()['message']
+        assert panel.MODEL_OWNERSHIP.read_text() == 'invalid JSON'
+        panel.MODEL_OWNERSHIP.write_bytes(original)
+        assert client.delete('/api/providers/same?app=codex').status_code == 200
+        assert cli.call_count == 1
+    assert json.loads(panel.MODELS_JSON.read_text())['models'] == []
+
+
+def test_push_models_requires_current_scoped_catalog(client):
+    url = '/api/codex/providers/same/push-models'
+    assert client.post(url).status_code == 400
+    with panel.database(True) as con:
+        panel.write_catalog(con, 'same', {'config': 'model_provider = "previous"'}, ['stale'], 1)
+    assert client.post(url).status_code == 400
+    assert not panel.MODELS_JSON.exists()
+    with panel.database(True) as con:
+        row = con.execute("SELECT settings_config FROM providers WHERE app_type='codex' AND id='same'").fetchone()
+        panel.write_catalog(con, 'same', json.loads(row[0]), ['current'], 2)
+    assert client.post(url + '?app=claude').status_code == 400
+    assert client.post(url).json()['added'] == ['current']
 
 
 @pytest.mark.parametrize('write', [False, True])
@@ -265,6 +332,31 @@ def test_backup_refuses_existing_directory_with_broad_permissions(client, tmp_pa
     assert error.value.status_code == 503
     assert stat.S_IMODE(unsafe.stat().st_mode) == 0o777
     assert list(unsafe.iterdir()) == []
+
+
+def test_first_save_creates_missing_private_backup_parents(client, tmp_path, monkeypatch):
+    state = tmp_path / 'state'
+    directory = state / 'ccswitch-panel' / 'backups'
+    monkeypatch.setattr(panel, 'BACKUPS', directory)
+    response = client.put('/api/codex/providers/same/model', json=codex_payload(client, model='updated'))
+    assert response.status_code == 200
+    for path in (state, directory.parent, directory):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o700
+    [snapshot] = directory.glob('*.db')
+    with sqlite3.connect(snapshot) as con:
+        raw = con.execute("SELECT settings_config FROM providers WHERE app_type='codex'").fetchone()[0]
+    assert panel.codex_fields(json.loads(raw))['model'] == 'sample'
+
+
+def test_missing_backup_parent_under_untrusted_ancestor_is_not_created(client, tmp_path, monkeypatch):
+    shared = tmp_path / 'shared'
+    shared.mkdir()
+    shared.chmod(0o777)
+    monkeypatch.setattr(panel, 'BACKUPS', shared / 'missing' / 'backups')
+    with pytest.raises(panel.HTTPException) as error:
+        panel.backup()
+    assert error.value.status_code == 503
+    assert not (shared / 'missing').exists()
 
 
 def test_backup_refuses_nonsticky_writable_ancestor(client, tmp_path, monkeypatch):
@@ -694,6 +786,133 @@ def test_codex_save_apply_failure_is_explicit(client):
     assert r.json()['saved'] is True and r.json()['applied'] is False
     assert r.json()['stage'] == 'apply'
     assert client.get('/api/codex/providers/same/model').json()['fields']['model']=='saved-model'
+
+
+@pytest.mark.parametrize('cli_result,stage', [((1, 'private CLI detail'), 'apply'), ((0, ''), 'file_sync')])
+def test_codex_partial_save_retries_only_the_committed_revision(client, cli_result, stage):
+    model_url = '/api/codex/providers/same/model'
+    payload = codex_payload(client, model='saved-model', api_key='replacement-secret', activate=True)
+    with patch.object(panel, 'run_cc', return_value=cli_result):
+        partial = client.put(model_url, json=payload)
+    revision = client.get(model_url).json()['revision']
+    assert partial.status_code == 409
+    assert partial.json().get('revision') == revision != payload['revision']
+    assert partial.json()['stage'] == stage
+    retry_url = f'/api/providers/same/switch?app=codex&revision={revision}'
+    with patch.object(panel, 'backup', side_effect=AssertionError('retry must not save again')), \
+         patch.object(panel, 'run_cc', return_value=cli_result):
+        retry = client.post(retry_url)
+    assert retry.status_code == 409
+    assert retry.json()['revision'] == revision and retry.json()['stage'] == stage
+    assert 'replacement-secret' not in retry.text and 'private CLI detail' not in retry.text
+    with panel.database() as con:
+        raw = con.execute("SELECT settings_config FROM providers WHERE app_type='codex' AND id='same'").fetchone()[0]
+    cfg = json.loads(raw)
+    assert cfg['auth']['OPENAI_API_KEY'] == 'replacement-secret'
+    panel.CODEX_CONFIG.write_text(cfg['config'])
+    with patch.object(panel, 'backup', side_effect=AssertionError('retry must not save again')), \
+         patch.object(panel, 'run_cc', return_value=(0, '')) as command:
+        retry = client.post(retry_url)
+    assert retry.status_code == 200
+    command.assert_called_once()
+    assert retry.json()['applied'] and retry.json()['stage'] == 'verified'
+    assert retry.json()['revision'] == revision and retry.json()['live']['model'] == 'saved-model'
+    assert client.get(model_url).json()['revision'] == revision
+
+
+def test_codex_retry_rejects_revision_changed_after_commit(client):
+    payload = codex_payload(client, model='saved-model', activate=True)
+    with patch.object(panel, 'run_cc', return_value=(1, 'failed')):
+        client.put('/api/codex/providers/same/model', json=payload)
+    revision = client.get('/api/codex/providers/same/model').json()['revision']
+    with panel.database(True) as con:
+        con.execute("UPDATE providers SET notes='external edit' WHERE app_type='codex'")
+    with patch.object(panel, 'run_cc', return_value=(0, '')) as command:
+        retry = client.post(f'/api/providers/same/switch?revision={revision}')
+    assert retry.status_code == 409
+    assert retry.json().get('saved') is not True
+    command.assert_not_called()
+
+
+def test_codex_saved_revision_survives_cli_json_formatting_but_detects_key_changes(client):
+    url = '/api/codex/providers/same/model'
+    payload = codex_payload(client, model='saved-model', activate=True)
+
+    def compact_saved_json(*args):
+        with panel.database(True) as con:
+            row = con.execute("SELECT settings_config FROM providers WHERE app_type='codex'").fetchone()
+            cfg = json.loads(row[0])
+            con.execute("UPDATE providers SET settings_config=? WHERE app_type='codex'",
+                        (json.dumps(cfg, sort_keys=True, separators=(',', ':')),))
+            panel.CODEX_CONFIG.write_text(cfg['config'])
+        return 1, ''
+
+    with patch.object(panel, 'run_cc', side_effect=compact_saved_json):
+        receipt = client.put(url, json=payload).json()
+    retry_url = '/api/providers/same/switch?revision=' + receipt['revision']
+    with patch.object(panel, 'run_cc', return_value=(0, '')):
+        assert client.post(retry_url).status_code == 200
+
+    with panel.database(True) as con:
+        row = con.execute("SELECT settings_config FROM providers WHERE app_type='codex'").fetchone()
+        cfg = json.loads(row[0])
+        cfg['auth']['OPENAI_API_KEY'] = 'changed'
+        con.execute("UPDATE providers SET settings_config=? WHERE app_type='codex'", (json.dumps(cfg),))
+    with patch.object(panel, 'run_cc', return_value=(0, '')) as command:
+        assert client.post(retry_url).status_code == 409
+    command.assert_not_called()
+
+
+def test_codex_partial_receipt_is_from_the_save_transaction(client):
+    model_url = '/api/codex/providers/same/model'
+    payload = codex_payload(client, model='saved-model', activate=True)
+    saved_revisions = []
+
+    def external_edit(*args):
+        with panel.database(True) as con:
+            row = con.execute("SELECT * FROM providers WHERE app_type='codex'").fetchone()
+            saved_revisions.append(panel.codex_connection_revision(row))
+            con.execute("UPDATE providers SET notes='concurrent edit' WHERE app_type='codex'")
+        return 1, ''
+
+    with patch.object(panel, 'run_cc', side_effect=external_edit):
+        partial = client.put(model_url, json=payload)
+    assert partial.status_code == 409
+    assert partial.json().get('revision') == saved_revisions[0] != client.get(model_url).json()['revision']
+
+
+def test_codex_retry_detects_an_external_edit_during_cli(client):
+    revision = client.get('/api/codex/providers/same/model').json()['revision']
+    panel.CODEX_CONFIG.write_text('model="sample"')
+
+    def external_edit(*args):
+        with panel.database(True) as con:
+            con.execute("UPDATE providers SET notes='concurrent edit' WHERE app_type='codex'")
+        return 0, ''
+
+    with patch.object(panel, 'run_cc', side_effect=external_edit):
+        retry = client.post(f'/api/providers/same/switch?revision={revision}')
+    assert retry.status_code == 409
+    assert retry.json().get('applied') is not True
+
+
+def test_initial_apply_detects_an_external_edit_during_cli(client):
+    url = '/api/codex/providers/same/model'
+    payload = codex_payload(client, model='saved-model', activate=True)
+
+    def concurrent_edit(*args):
+        with panel.database(True) as con:
+            raw = con.execute("SELECT settings_config FROM providers WHERE app_type='codex'").fetchone()[0]
+            panel.CODEX_CONFIG.write_text(json.loads(raw)['config'])
+            con.execute("UPDATE providers SET notes='external edit' WHERE app_type='codex'")
+        return 0, ''
+
+    with patch.object(panel, 'run_cc', side_effect=concurrent_edit):
+        response = client.put(url, json=payload)
+    assert response.status_code == 409
+    assert response.json().get('applied') is not True
+    assert '重新加载' in response.json()['error']
+    assert client.get(url).json()['notes'] == 'external edit'
 
 
 def test_codex_cli_success_but_skipped_live_sync_is_not_claimed_applied(client):

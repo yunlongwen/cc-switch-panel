@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Codex-first model workspace with capability-aware editing and structured save feedback.
-- Portable environment settings, isolated developer checks, read-only diagnostics, and license-gated source packaging are being prepared.
-
-This changelog begins with the current development baseline. It does not imply a tagged or deployed release.
+- Added a Codex workspace for model discovery, connection validation, manual model IDs, revision-checked edits and server-file diagnostics. Save feedback identifies database, apply and file verification stages.
+- A partial Codex save can be retried against the saved revision. The panel reapplies the saved connection and verifies the server file without resubmitting credentials or overwriting newer edits.
+- Added support for BigModel Responses payloads and slug-based catalogues. Users can push discovered model IDs to the Codex `/model` picker.
+- Fixed deletion of pre-existing manual entries when a provider advertised the same model ID. Cleanup preserves shared entries, user edits and entries with ambiguous legacy ownership. The UI reports incomplete cleanup.
+- Added portable runtime settings, read-only diagnostics and a self-contained UI build. Source archives include the model manager and both READMEs. CI runs the project checks again from the extracted archive.

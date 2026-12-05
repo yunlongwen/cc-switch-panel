@@ -32,6 +32,8 @@ The paths above are placeholders: create them with ownership and permissions app
 
 ## Moving an existing installation
 
+When backing up the Codex picker, keep `models.json` and `ccswitch-model-ownership.json` together. New ownership records include a fingerprint of each entry created by the panel. Deleting the last owning connection removes an entry only when its contents still match. Earlier releases recorded model IDs alone, so entries covered only by those records are retained on upgrade. Operators can remove unwanted legacy entries manually.
+
 1. Stop the panel service before changing its environment.
 2. Identify the active cc-switch CLI, database and Codex home used by that service account.
 3. Set the explicit variables above to those existing paths; do not initialize a blank database to test a move.

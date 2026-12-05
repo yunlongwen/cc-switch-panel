@@ -113,7 +113,7 @@ def run_pty(args, selected='codex', timeout=60, answer='y\n'):
                 sent = True
         done, exitcode = os.waitpid(pid, os.WNOHANG)
         if done:
-            status = exitcode >> 8
+            status = os.waitstatus_to_exitcode(exitcode)
             break
     else:
         os.kill(pid, 9)
@@ -158,41 +158,28 @@ def database(write=False):
 
 
 def backup():
-    def has_symlink_component(path):
-        candidate = Path(path.anchor)
-        for part in path.parts[1:]:
-            candidate = candidate / part
-            if candidate.is_symlink():
-                return True
-        return False
-
     try:
-        if has_symlink_component(BACKUPS):
-            raise HTTPException(503, '数据库备份路径不能包含符号链接')
-        BACKUPS.mkdir(mode=0o700, exist_ok=True)
-        if has_symlink_component(BACKUPS):
-            raise HTTPException(503, '数据库备份路径不能包含符号链接')
-        metadata = BACKUPS.lstat()
-        current_user = getattr(os, 'geteuid', lambda: metadata.st_uid)()
-        unsafe_ancestor = None
-        for parent in BACKUPS.parents:
-            parent_metadata = parent.stat()
-            parent_mode = stat.S_IMODE(parent_metadata.st_mode)
-            parent_writable = parent_mode & 0o222
-            trusted_owner = parent_metadata.st_uid in (0, current_user)
-            safe_private_parent = trusted_owner and not (parent_mode & 0o022)
-            trusted_sticky_parent = trusted_owner and bool(parent_mode & stat.S_ISVTX)
-            if parent_writable and not (safe_private_parent or trusted_sticky_parent):
-                unsafe_ancestor = parent
-                break
+        for directory in (*reversed(BACKUPS.parents), BACKUPS):
+            try:
+                metadata = directory.lstat()
+            except FileNotFoundError:
+                directory.mkdir(mode=0o700, exist_ok=True)
+                metadata = directory.lstat()
+            if stat.S_ISLNK(metadata.st_mode):
+                raise HTTPException(503, '数据库备份路径不能包含符号链接')
+            if not stat.S_ISDIR(metadata.st_mode):
+                raise HTTPException(503, '数据库备份路径必须为目录')
+            current_user = getattr(os, 'geteuid', lambda: metadata.st_uid)()
+            mode = stat.S_IMODE(metadata.st_mode)
+            if directory == BACKUPS:
+                if metadata.st_uid != current_user or mode & 0o777 != 0o700:
+                    raise HTTPException(503, '数据库备份目录必须由服务账户拥有且仅服务账户可访问')
+            elif mode & 0o222:
+                trusted_owner = metadata.st_uid in (0, current_user)
+                if not trusted_owner or (mode & 0o022 and not mode & stat.S_ISVTX):
+                    raise HTTPException(503, '数据库备份目录不能位于不可信的共享可写父目录中')
     except OSError as error:
         raise HTTPException(503, '无法准备安全的数据库备份目录；请检查 CC_SWITCH_BACKUPS') from error
-    mode = stat.S_IMODE(metadata.st_mode)
-    if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != current_user
-            or (mode & 0o700) != 0o700 or mode & 0o077):
-        raise HTTPException(503, '数据库备份目录必须由服务账户拥有且仅服务账户可访问')
-    if unsafe_ancestor is not None:
-        raise HTTPException(503, '数据库备份目录不能位于不可信的共享可写父目录中')
     target = BACKUPS / f'{time.time_ns()}.db'
     with database() as source:
         dest = sqlite3.connect(target)
@@ -254,6 +241,9 @@ async def http_error(req, exc):
             body['applied'] = detail['applied']
         if detail.get('stage') in ('apply', 'file_sync'):
             body['stage'] = detail['stage']
+            revision = detail.get('revision')
+            if isinstance(revision, str) and re.fullmatch(r'[0-9a-f]{64}', revision):
+                body['revision'] = revision
     else:
         body = {'ok': False, 'error': str(exc.detail)}
     return JSONResponse(body, status_code=exc.status_code)
@@ -480,15 +470,20 @@ def edit_provider(pid: str, p: Provider, app: str = 'codex'):
 @app.post('/api/codex/providers/{pid}/push-models')
 def push_models_to_codex_file(pid: str, app: str = 'codex'):
     """把该连接“同步模型”得到的目录并入 codex /model 选择列表(models.json)。"""
-    with database() as con:
-        row = con.execute("SELECT settings_config FROM providers WHERE app_type='codex' AND id=?", (pid,)).fetchone()
-        cat = con.execute("SELECT models FROM panel_model_catalog WHERE app_type='codex' AND provider_id=?", (pid,)).fetchone() if row else None
-    if not row:
-        raise HTTPException(404, 'Codex 连接不存在')
-    slugs = json.loads(cat['models']) if cat and cat['models'] else []
-    if not isinstance(slugs, list) or not slugs:
-        raise HTTPException(400, '该连接还没有已同步的模型目录；请先在模型工作台点“同步模型”')
-    result = models_file.merge_provider(MODELS_JSON, MODEL_OWNERSHIP, pid, slugs)
+    if app != 'codex':
+        raise HTTPException(400, '仅 Codex 连接可并入 /model')
+    with LOCK:
+        with database() as con:
+            row = con.execute("SELECT settings_config FROM providers WHERE app_type='codex' AND id=?", (pid,)).fetchone()
+            if not row:
+                raise HTTPException(404, 'Codex 连接不存在')
+            cat = read_catalog(con, pid, json.loads(row['settings_config']))
+        if not cat or not cat['models']:
+            raise HTTPException(400, '该连接还没有已同步的模型目录；请先在模型工作台点“同步模型”')
+        try:
+            result = models_file.merge_provider(MODELS_JSON, MODEL_OWNERSHIP, pid, cat['models'])
+        except (OSError, ValueError) as error:
+            raise HTTPException(503, '无法更新 /model 目录，请检查模型文件及归属文件的格式和权限') from error
     return {'ok': True, 'message': f"已并入 /model：新增 {len(result['added'])} 个，目录共 {result['total']} 个",
             'added': result['added'], 'total': result['total']}
 
@@ -497,27 +492,43 @@ def push_models_to_codex_file(pid: str, app: str = 'codex'):
 def delete_provider(pid: str, app: str = 'codex'):
     # provider delete 会弹交互确认(读 /dev/tty),无 TTY 环境必须走 pty 自动应答
     with LOCK:
-        code, output = run_pty(['provider', 'delete', pid], app, timeout=60)
-    if code:
-        raise HTTPException(400, output or f'cc-switch 退出码 {code}')
-    try:
-        models_file.remove_provider(MODELS_JSON, MODEL_OWNERSHIP, pid)
-    except Exception:
-        pass  # /model 目录清理是尽力而为,不影响删除本身
+        lookup = 'SELECT 1 FROM providers WHERE app_type=? AND id=?'
+        key = (db_agent(app), pid)
+        with database() as con:
+            exists = con.execute(lookup, key).fetchone()
+        output = ''
+        if exists:
+            code, output = run_pty(['provider', 'delete', pid], app, timeout=60)
+            if code:
+                raise HTTPException(400, output or f'cc-switch 退出码 {code}')
+            with database() as con:
+                if con.execute(lookup, key).fetchone():
+                    raise HTTPException(409, '连接仍存在，删除未完成')
+        if app == 'codex':
+            try:
+                models_file.remove_provider(MODELS_JSON, MODEL_OWNERSHIP, pid)
+            except (OSError, ValueError):
+                return {'ok': True, 'output': output,
+                        'message': '连接已删除，/model 目录清理未完成。请检查模型文件及归属文件的格式和权限。'}
     return {'ok': True, 'output': output, 'message': '连接已删除'}
 
 
 @app.post('/api/providers/{pid}/{action}')
-def provider_action(pid: str, action: str, app: str = 'codex'):
+def provider_action(pid: str, action: str, app: str = 'codex', revision: str | None = None):
     commands = {'switch': 'switch', 'test': 'speedtest', 'models': 'fetch-models', 'check': 'stream-check', 'duplicate': 'duplicate', 'quota': 'quota'}
     if action not in commands:
         raise HTTPException(400, '不支持的操作')
+    if revision is not None and (app != 'codex' or action != 'switch'):
+        raise HTTPException(400, '版本校验仅适用于 Codex 连接应用')
     if app == 'codex' and action == 'switch':
         with LOCK:
             with database() as con:
-                row = con.execute("SELECT settings_config FROM providers WHERE app_type='codex' AND id=?", (pid,)).fetchone()
-            if not row:
-                raise HTTPException(404, 'Codex 连接不存在')
+                row = codex_provider_row(con, pid)
+            if revision is not None:
+                require_codex_revision(row, revision)
+                live = apply_saved_codex(pid, json.loads(row['settings_config']), revision)
+                return {'ok': True, 'saved': True, 'applied': True, 'stage': 'verified', 'revision': revision,
+                        'live': live, 'message': '连接已启用并核对服务器配置文件'}
             result = cli(['provider', 'switch', pid], app)
             result['live'] = verify_codex_sync(json.loads(row['settings_config']), '切换命令已执行，但服务器文件配置尚未同步')
             result['message'] = '连接已启用并核对服务器配置文件'
@@ -797,7 +808,47 @@ def config_revision(raw):
 
 
 def codex_connection_revision(row):
-    return config_revision(json.dumps([row[k] for k in ('id', 'settings_config', 'name', 'website_url', 'notes')], ensure_ascii=False))
+    raw = row['settings_config']
+    try:
+        # cc-switch can reserialize the JSON envelope when applying a provider.
+        settings = json.loads(raw)
+    except (ValueError, TypeError):
+        # Diagnostics can also compare damaged records.
+        settings = raw
+    return config_revision(json.dumps([row['id'], settings, row['name'], row['website_url'], row['notes']],
+                                      ensure_ascii=False, sort_keys=True))
+
+
+def codex_provider_row(con, pid):
+    row = con.execute("SELECT * FROM providers WHERE app_type='codex' AND id=?", (pid,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Codex 连接不存在')
+    return row
+
+
+def require_codex_revision(row, revision):
+    if codex_connection_revision(row) != revision:
+        raise HTTPException(409, '配置已被其他操作更改，请重新加载')
+
+
+def apply_saved_codex(pid, cfg, revision):
+    receipt = {'saved': True, 'applied': False, 'revision': revision}
+    try:
+        code, _ = run_cc(['use', pid], 'codex')
+    except HTTPException as exc:
+        raise HTTPException(exc.status_code, {**receipt, 'stage': 'apply',
+                            'error': '连接与模型配置已保存，但应用未完成。请重新读取或检查配置。'}) from exc
+    if code:
+        raise HTTPException(409, {**receipt, 'stage': 'apply',
+                            'error': '连接与模型配置已保存，但应用失败。请检查配置后重新应用。'})
+    try:
+        live = verify_codex_sync(cfg, '模型配置已保存，但服务器文件配置尚未同步')
+    except HTTPException as exc:
+        raise HTTPException(409, {**receipt, 'stage': 'file_sync',
+                            'error': '连接与模型配置已保存，但服务器文件配置尚未同步。请重新读取或检查配置。'}) from exc
+    with database() as con:
+        require_codex_revision(codex_provider_row(con, pid), revision)
+    return live
 
 
 def _header_path(header):
@@ -962,12 +1013,9 @@ def save_codex_model(pid: str, p: CodexModel):
             raise HTTPException(400, 'API 地址须为有效的 http(s) 地址，且不能包含登录凭据')
     with LOCK:
         with database() as con:
-            row = con.execute("SELECT * FROM providers WHERE app_type='codex' AND id=?", (pid,)).fetchone()
-        if not row:
-            raise HTTPException(404, 'Codex 连接不存在')
+            row = codex_provider_row(con, pid)
         raw = row['settings_config']
-        if codex_connection_revision(row) != p.revision:
-            raise HTTPException(409, '配置已被其他操作更改，请重新加载后再保存')
+        require_codex_revision(row, p.revision)
         name = p.name.strip() if p.name is not None else row['name']
         website_url = p.website_url.strip() if p.website_url is not None else row['website_url']
         notes = p.notes if p.notes is not None else row['notes']
@@ -1009,23 +1057,12 @@ def save_codex_model(pid: str, p: CodexModel):
                                    row['name'], row['website_url'], row['notes'])).rowcount
             if not changed:
                 raise HTTPException(409, '配置已被其他操作更改，请重新加载后再保存')
-        applied = bool(row['is_current']) or p.activate
-        if applied:
-            try:
-                code, output = run_cc(['use', pid], 'codex')
-            except HTTPException as exc:
-                raise HTTPException(exc.status_code, {'error': '连接与模型配置已保存，但应用未完成。请重新读取或检查配置。',
-                                    'saved': True, 'applied': False, 'stage': 'apply'})
-            if code:
-                raise HTTPException(409, {'error': '连接与模型配置已保存，但应用失败。请检查配置后重新应用。',
-                                    'saved': True, 'applied': False, 'stage': 'apply'})
-            try:
-                verify_codex_sync(cfg, '模型配置已保存，但服务器文件配置尚未同步')
-            except HTTPException:
-                raise HTTPException(409, {'error': '连接与模型配置已保存，但服务器文件配置尚未同步。请重新读取或检查配置。',
-                                    'saved': True, 'applied': False, 'stage': 'file_sync'})
-    return {'ok': True, 'saved': True, 'applied': applied, 'stage': 'verified' if applied else 'saved',
-            'message': '连接与模型配置已保存并更新服务器配置文件' if applied else '连接与模型配置已保存', 'live': read_live_codex()}
+            saved_row = codex_provider_row(con, pid)
+            revision = codex_connection_revision(saved_row)
+        applied = bool(saved_row['is_current']) or p.activate
+        live = apply_saved_codex(pid, cfg, revision) if applied else read_live_codex()
+    return {'ok': True, 'saved': True, 'applied': applied, 'revision': revision, 'stage': 'verified' if applied else 'saved',
+            'message': '连接与模型配置已保存并更新服务器配置文件' if applied else '连接与模型配置已保存', 'live': live}
 
 
 @app.post('/api/codex/providers/{pid}/models')

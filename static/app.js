@@ -122,6 +122,10 @@ async function checkConfiguration(){
     $('#diagnostics-body').innerHTML=`<p class="notice error" role="alert">${esc(message)}</p>`;
   }finally{clearTimeout(timer);if(sequence===diagnosticsSequence)diagnosticsController=null}
 }
+function pendingApplyRevision(){
+  if(selected!=='codex'||backendMode!=='modern'||saveReceipt?.provider!==modelProvider)return null;
+  return saveReceipt.revision||null;
+}
 function renderSaveFeedback(){
   const visible=saveReceipt&&selected==='codex'&&saveReceipt.provider===modelProvider;
   const receipt=saveReceipt;
@@ -134,7 +138,7 @@ function storageGet(k){try{return localStorage.getItem(k)}catch{return null}}
 function storageSet(k,v){try{localStorage.setItem(k,v);return true}catch{return false}}
 function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,5000)}
 function showError(error){$('#error').textContent=error.message;$('#error').hidden=false}
-async function api(path,options={},target=selected){guardRuntimeWrite(path,options.method||'GET',target);if(backendReadOnly&&options.method&&!['GET','HEAD'].includes(options.method)&&!compatibilityWriteAllowed(path,options.method,target))throw new Error(modelEditingSupported()?'当前运行的服务不支持此配置操作；可先在模型面板中修改模型名称。':'当前后端没有可识别的保存接口，无法安全写入配置。');const res=await fetch(path+(path.includes('?')?'&':'?')+'app='+encodeURIComponent(target),{...options,headers:{'Content-Type':'application/json',...options.headers}});const j=await res.json().catch(()=>({error:'服务器返回了无效响应'}));if(!res.ok||j.ok===false){const error=new Error(j.error||j.detail?.[0]?.msg||`请求失败 (${res.status})`);error.status=res.status;error.saved=j.saved===true;error.applied=j.applied===true;error.stage=['apply','file_sync'].includes(j.stage)?j.stage:null;throw error}return j}
+async function api(path,options={},target=selected){guardRuntimeWrite(path,options.method||'GET',target);if(backendReadOnly&&options.method&&!['GET','HEAD'].includes(options.method)&&!compatibilityWriteAllowed(path,options.method,target))throw new Error(modelEditingSupported()?'当前运行的服务不支持此配置操作；可先在模型面板中修改模型名称。':'当前后端没有可识别的保存接口，无法安全写入配置。');const res=await fetch(path+(path.includes('?')?'&':'?')+'app='+encodeURIComponent(target),{...options,headers:{'Content-Type':'application/json',...options.headers}});const j=await res.json().catch(()=>({error:'服务器返回了无效响应'}));if(!res.ok||j.ok===false){const error=new Error(j.error||j.detail?.[0]?.msg||`请求失败 (${res.status})`);error.status=res.status;error.saved=j.saved===true;error.applied=j.applied===true;error.stage=['apply','file_sync'].includes(j.stage)?j.stage:null;error.revision=typeof j.revision==='string'&&/^[a-f0-9]{64}$/.test(j.revision)?j.revision:null;throw error}return j}
 function post(path,data={},target=selected){
   if(backendMode==='prototype'&&target==='codex'){
     let match=path.match(/^\/api\/providers\/([^/]+)\/(switch|test|models)$/);
@@ -237,7 +241,11 @@ function syncDraft(){
   if(!$('#model-form')||!codexDetail)return;
   const values=codexValues();dirty=JSON.stringify(values)!==baseline;
   $('#draft-status').innerHTML=icon(dirty?'clock':'check')+(!modelEditingSupported()?'只读预览：后端待加载':dirty?'有未保存的更改':compatibleModelOnly()?'可修改并保存模型名称':'与已保存配置一致');$('#draft-status').classList.toggle('dirty',dirty);
-  $('#apply-model').disabled=!modelEditingSupported()||(!dirty&&liveMatch());$('#reset-model').disabled=!dirty;if($('#save-draft'))$('#save-draft').disabled=!modelEditingSupported()||!dirty;
+  const pending=!dirty&&pendingApplyRevision();
+  const retry=pending&&runtimeCapability('file_readback')&&!saveReceipt.stale;
+  const blocked=saveReceipt?.stale||!modelEditingSupported()||pending&&!retry;
+  $('#apply-model').innerHTML=icon(retry?'refresh':'check')+(retry?'重试应用':codexDetail.is_current?'保存并应用':'保存并启用');
+  $('#apply-model').disabled=Boolean(blocked||(!dirty&&!retry&&liveMatch()));$('#reset-model').disabled=!dirty;if($('#save-draft'))$('#save-draft').disabled=Boolean(blocked||!dirty);
   $('#effort-value').textContent=compatibleModelOnly()?'当前接口暂不支持编辑':values.reasoning_effort||'模型默认';
   document.querySelectorAll('[data-effort]').forEach(el=>{const active=el.dataset.effort===values.reasoning_effort;el.classList.toggle('active',active);el.setAttribute('aria-pressed',String(active))});
   const preview=previewText(values).split('\n').map((line,i)=>{let content=esc(line);if(line.startsWith('#'))content=`<span class="code-comment">${content}</span>`;else if(line.includes(' = ')){const k=line.indexOf(' = ');content=`<span class="code-key">${esc(line.slice(0,k))}</span> = <span class="code-value">${esc(line.slice(k+3))}</span>`}return `<span class="code-line"><span class="code-number">${i+1}</span>${content||' '}</span>`}).join('');
@@ -451,14 +459,22 @@ async function fetchModelList(){
   }
 }
 async function saveModel(event){
-  event.preventDefault();if(savingModel||!codexDetail)return;
-  const values=codexValues(),activate=event.submitter?.value==='apply';if(!dirty&&liveMatch())return;
+  event.preventDefault();if(savingModel||!codexDetail||!modelEditingSupported()||saveReceipt?.stale)return;
+  const values=codexValues(),activate=event.submitter?.value==='apply';
+  const retry=!dirty&&activate&&pendingApplyRevision();
+  if(!dirty&&(!activate||(retry?!runtimeCapability('file_readback'):liveMatch())))return;
   const form=event.target,pid=modelProvider,loadId=requestId;
   const current=()=>selected==='codex'&&modelProvider===pid&&requestId===loadId;
-  $('#model-error').hidden=true;saveReceipt=null;renderSaveFeedback();savingModel=true;form.inert=true;form.setAttribute('aria-busy','true');
+  $('#model-error').hidden=true;if(!pendingApplyRevision())saveReceipt=null;renderSaveFeedback();savingModel=true;form.inert=true;form.setAttribute('aria-busy','true');
   try{
     const compatible=compatibleModelOnly();
-    const r=compatible?await saveCompatibleModel(values,activate):await api('/api/codex/providers/'+encodeURIComponent(pid)+'/model',{method:'PUT',body:JSON.stringify({...values,revision:codexDetail.revision,activate})},'codex');
+    let r;
+    if(retry){
+      r=await api('/api/providers/'+encodeURIComponent(pid)+'/switch?revision='+encodeURIComponent(retry),{method:'POST'},'codex');
+      if(r.ok!==true||r.saved!==true||r.stage!=='verified'||r.revision!==retry||r.applied!==true||r.live?.available!==true)
+        throw new Error('未收到此版本的文件核对结果，请重新读取配置。');
+    }else if(compatible)r=await saveCompatibleModel(values,activate);
+    else r=await api('/api/codex/providers/'+encodeURIComponent(pid)+'/model',{method:'PUT',body:JSON.stringify({...values,revision:codexDetail.revision,activate})},'codex');
     if(!current())return;
     const verified=compatible?r.applied===true:r.stage==='verified'&&runtimeCapability('file_readback');
     saveReceipt={provider:pid,saved:true,stage:verified?'verified':'saved'};
@@ -466,7 +482,20 @@ async function saveModel(event){
     await load({preserveReceipt:true});
   }catch(error){
     if(!current())return;
-    if(error.saved===true)saveReceipt={provider:pid,saved:true,stage:error.stage||'apply'};
+    if(error.saved===true&&(!retry||error.revision===retry)){
+      saveReceipt={provider:pid,saved:true,stage:error.stage||'apply'};
+      if(error.stage&&error.revision&&backendMode==='modern'){
+        saveReceipt.revision=error.revision;
+        if(!retry){
+          const {api_key,name,notes,website_url,...fields}=values;
+          codexDetail={...codexDetail,revision:error.revision,live:null,
+            ...(connectionMetadataSupported()?{name,notes,website_url}:{}),
+            fields:{...codexDetail.fields,...fields,has_key:Boolean(api_key.trim()||codexDetail.fields.has_key)}};
+          $('#model-key').value='';
+          baseline=JSON.stringify({...values,api_key:''});
+        }
+      }
+    }else if(pendingApplyRevision()&&[404,409].includes(error.status))saveReceipt.stale=true;
     $('#model-error').textContent=error.message;$('#model-error').hidden=false;renderSaveFeedback();
   }finally{
     savingModel=false;form.inert=false;form.removeAttribute('aria-busy');if($('#model-form'))syncDraft();renderSaveFeedback();
@@ -504,12 +533,12 @@ document.addEventListener('click',event=>{const b=event.target.closest('button')
   else if(b.id==='fetch-models')await fetchModelList();
   else if(b.hasAttribute('data-choose-model')){$('#model-name').value=b.dataset.chooseModel;syncDraft()}
   else if(b.hasAttribute('data-effort')){$('#model-effort').value=b.dataset.effort;syncDraft()}
-  else if(b.id==='reset-model'){renderModelDrawer();baseline=fingerprint();dirty=false;syncDraft()}
+  else if(b.id==='reset-model'){renderModelDrawer();baseline=fingerprint();dirty=false;syncDraft();renderSaveFeedback()}
   else if(b.id==='copy-preview'||b.hasAttribute('data-copy-preview')){if(!navigator.clipboard)throw new Error('浏览器不支持直接复制，请手动选择预览内容');await navigator.clipboard.writeText(previewText(codexValues()));toast('配置预览已复制，未包含密钥')}
   else if(b.id==='view-live'){const live=codexDetail.live;if(!live?.available)throw new Error('当前无法读取服务器配置文件');result('服务器 config.toml · 模型字段',Object.entries(live).filter(([k])=>k!=='available').map(([k,v])=>`${k} = ${JSON.stringify(v)}`).join('\n'))}
   else if(b.dataset.provider){if(b.dataset.provider==='switch'&&!await ask('启用此服务连接？','此操作会更新当前 Agent 的服务器配置。','确认启用'))return;const r=await post('/api/providers/'+encodeURIComponent(b.dataset.id)+'/'+b.dataset.provider);if(b.dataset.provider==='switch'){toast(r.message||'连接切换命令已完成，请核对文件状态');await load()}else result('连接测速结果',r.output)}
   else if(b.dataset.pushModels){b.disabled=true;try{const r=await api('/api/codex/providers/'+encodeURIComponent(b.dataset.pushModels)+'/push-models',{method:'POST'});toast(r.message||'已并入 /model')}catch(e){toast(e.message,true)}b.disabled=false}
-else if(b.dataset.delete){if(!await ask('删除此服务连接？','此操作会删除保存的供应商配置。当前生效连接通常需要先切换后才能删除。','删除连接',true))return;await api('/api/providers/'+encodeURIComponent(b.dataset.delete),{method:'DELETE'});toast('连接已删除');await load()}
+else if(b.dataset.delete){if(!await ask('删除此服务连接？','此操作会删除保存的供应商配置。当前生效连接通常需要先切换后才能删除。','删除连接',true))return;const r=await api('/api/providers/'+encodeURIComponent(b.dataset.delete),{method:'DELETE'});toast(r.message||'连接已删除');await load()}
   else if(b.hasAttribute('data-resource-edit'))resourceEditor(b.dataset.resourceEdit);
   else if(b.dataset.resourceAction){const act=b.dataset.resourceAction;if(act!=='info'&&!await ask('应用资源设置？',`对 ${selectedName()} 执行 ${act}，将更新服务器配置。`,'确认执行',act==='delete'))return;const path=[page,act];const info=await api('/api/commands?path='+encodeURIComponent(path.join('/')));const positional=info.fields.find(f=>f.positional);const r=await post('/api/commands',{path,values:positional?{[positional.name]:b.dataset.id}:{},confirmed:true});if(act==='info')result('技能详情',r.output);else{toast('操作完成');await load()}}
   else if(b.dataset.command){commandPath.push(b.dataset.command);await loadCommands();updateHeading()}

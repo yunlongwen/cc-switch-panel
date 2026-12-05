@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from runtime_info import BUILD_SOURCES
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,8 +20,7 @@ def runtime_module():
 
 
 def copy_sources(tmp_path):
-    for name in ('app.py', 'runtime_info.py', 'panel_settings.py', 'model_catalog.py', 'codex_diagnostics.py', 'codex_connection_validation.py', 'scripts/build_frontend.py',
-                 'ui/shell.html', 'static/app.css', 'static/app.js'):
+    for name in BUILD_SOURCES:
         destination = tmp_path / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, destination)
@@ -30,7 +30,7 @@ def test_build_covers_backend_shell_and_frontend(tmp_path):
     runtime = runtime_module()
     copy_sources(tmp_path)
     build = runtime.source_build_id(tmp_path)
-    for name in ('app.py', 'ui/shell.html', 'static/app.js'):
+    for name in ('app.py', 'models_json_manager.py', 'ui/shell.html', 'static/app.js'):
         target = tmp_path / name
         old = target.read_bytes()
         target.write_bytes(old + b'\n# changed\n')

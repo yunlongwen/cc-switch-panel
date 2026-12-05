@@ -80,6 +80,17 @@ vm.runInContext(fs.readFileSync('static/app.js','utf8'),context);
  assert(element('#content').innerHTML.includes('data-edit-connection="safe-id"'),'API address editing must be directly available in connection details');
  vm.runInContext("page='providers';renderProviders()",context);
  assert(element('#content').innerHTML.includes('data-edit-connection="safe-id"'),'connection cards must expose address and credential editing');
+ const deleteFetch=context.fetch;
+ const cleanupWarning='连接已删除，/model 目录清理未完成。';
+ context.fetch=async(path,options)=>options?.method==='DELETE'
+   ?{ok:true,json:async()=>({ok:true,message:cleanupWarning})}:deleteFetch(path,options);
+ const deleteButton=element('#delete-button');
+ deleteButton.dataset.delete='safe-id';
+ listeners.click({target:{closest(){return deleteButton}}});
+ vm.runInContext('settleConfirm(true)',context);
+ await new Promise(r=>setTimeout(r,10));
+ assert.equal(element('#toast').textContent,cleanupWarning);
+ context.fetch=deleteFetch;
  const connectionEdit=element('#connection-edit-button');
  connectionEdit.dataset.editConnection='safe-id';connectionEdit.setAttribute('data-edit-connection','safe-id');
  listeners.click({target:{closest(){return connectionEdit}}});
@@ -410,6 +421,111 @@ vm.runInContext(fs.readFileSync('static/app.js','utf8'),context);
  assert(element('#save-feedback').innerHTML.includes('尚未验证运行会话'));
  await vm.runInContext('load()',context);
  assert.equal(element('#save-feedback').hidden,true,'manual refresh cannot retain an old success as a new fact');
+ // The primary apply button retries the committed revision without sending the form again.
+ const committed='b'.repeat(64);
+ const submitApply=()=>{
+  const button=element('#apply-model');
+  assert.equal(button.disabled,false,'the primary apply action must be available');
+  button.value='apply';
+  return listeners.submit({preventDefault(){},target:element('#model-form'),submitter:button});
+ };
+ const partialResponse=stage=>({ok:false,status:409,json:async()=>({ok:false,error:'partial',saved:true,applied:false,stage,revision:committed})});
+ for(const stage of ['apply','file_sync']){
+  await vm.runInContext('load()',context);
+  await vm.runInContext('openModelDrawer()',context);
+  element('#model-name').value='new-model-'+stage;
+  element('#model-key').value='test-replacement';
+  vm.runInContext('syncDraft()',context);
+  const writes=[];
+  context.fetch=async(path,options={})=>{
+   if(!options.method||options.method==='GET')return saveFetch(path,options);
+   writes.push({path,method:options.method,body:options.body});
+   if(options.method==='PUT'||writes.length===2)return partialResponse(stage);
+   return {ok:true,status:200,json:async()=>({ok:true,saved:true,applied:true,stage:'verified',revision:committed,live:{...state.live,model:'new-model-'+stage}})};
+  };
+  await submitApply();
+  await submitApply();
+  assert.equal(writes[1].path,'/api/providers/safe-id/switch?revision='+committed+'&app=codex');
+  assert.equal(writes[1].method,'POST');
+  assert(!writes[1].body?.includes('test-replacement'));
+  assert.equal(element('#model-key').value,'');
+  assert.equal(vm.runInContext('dirty',context),false);
+  assert(element('#apply-model').innerHTML.includes('重试'));
+  element('#model-name').value='discard-this-edit';vm.runInContext('syncDraft()',context);
+  // Rebuilding the drawer replaces its feedback element in the browser.
+  elements.delete('#drawer-save-feedback');
+  listeners.click({target:{closest(){return element('#reset-model')}}});
+  assert(element('#drawer-save-feedback').innerHTML.includes('已保存'));
+  assert(element('#drawer-save-feedback').innerHTML.includes('data-check-config'));
+  assert(element('#model-drawer').innerHTML.includes('value="new-model-'+stage+'"'));
+  await submitApply();
+  assert.deepEqual(writes.map(w=>w.method),['PUT','POST','POST']);
+  assert.equal(writes[2].path,writes[1].path);
+  assert(element('#save-feedback').innerHTML.includes('已保存并核对文件'));
+  context.fetch=saveFetch;
+ }
+ // A later edit is a new save against the committed revision.
+ await vm.runInContext('load()',context);
+ element('#model-name').value='first-committed';element('#model-key').value='first-key';
+ vm.runInContext('syncDraft()',context);
+ const editedWrites=[];
+ context.fetch=async(path,options={})=>{
+  if(!options.method||options.method==='GET')return saveFetch(path,options);
+  editedWrites.push({path,method:options.method,body:JSON.parse(options.body)});
+  return editedWrites.length===1?partialResponse('apply'):{ok:false,status:409,json:async()=>({ok:false,error:'revision conflict'})};
+ };
+ await submitApply();
+ element('#model-name').value='newer-draft';vm.runInContext('syncDraft()',context);
+ assert(!element('#apply-model').innerHTML.includes('重试'));
+ await submitApply();
+ assert.equal(editedWrites[1].method,'PUT');
+ assert.equal(editedWrites[1].body.revision,committed);
+ assert.equal(editedWrites[1].body.model,'newer-draft');
+ assert.equal(editedWrites[1].body.api_key,'');
+ assert.equal(vm.runInContext('dirty',context),true);
+ assert.equal(element('#model-name').value,'newer-draft');
+ assert.equal(element('#model-error').textContent,'revision conflict');
+ assert.equal(element('#apply-model').disabled,true,'a conflict needs a fresh revision before another save');
+ // Delayed retry results must not overwrite a newer workspace, and transient failures remain retryable.
+ for(const outcome of ['stale','missing','refresh']){
+  context.fetch=saveFetch;await vm.runInContext('load()',context);
+  element('#model-name').value='pending-'+outcome;vm.runInContext('syncDraft()',context);
+  let attempts=0,releaseSwitch;
+  context.fetch=async(path,options={})=>{
+   if(options.method==='PUT')return partialResponse('file_sync');
+   if(options.method==='POST'){
+    attempts++;
+    if(attempts===1)throw new Error('offline');
+    if(outcome==='refresh')return new Promise(resolve=>{releaseSwitch=resolve});
+    return {ok:false,status:outcome==='stale'?409:404,json:async()=>({ok:false,error:'请重新读取配置'})};
+   }
+   return saveFetch(path,options);
+  };
+  await submitApply();await submitApply();
+  assert.equal(element('#model-error').textContent,'offline');
+  const retryResult=submitApply();
+  if(outcome==='refresh'){
+   await vm.runInContext('load()',context);
+   releaseSwitch(partialResponse('apply'));
+  }
+  await retryResult;
+  assert.equal(attempts,2);
+  if(outcome==='refresh')assert.equal(element('#save-feedback').hidden,true);
+  else assert.equal(element('#apply-model').disabled,true);
+ }
+ context.fetch=saveFetch;await vm.runInContext('load()',context);
+ vm.runInContext('runtimeState.info.capabilities.codex.file_readback=false',context);
+ element('#model-name').value='saved-without-readback';vm.runInContext('syncDraft()',context);
+ let limitedWrites=0;
+ context.fetch=async(path,options={})=>{
+  if(options.method){limitedWrites++;return partialResponse('apply')}
+  return saveFetch(path,options);
+ };
+ await submitApply();
+ assert.equal(element('#apply-model').disabled,true);
+ await listeners.submit({preventDefault(){},target:element('#model-form'),submitter:element('#apply-model')});
+ assert.equal(limitedWrites,1);
+ context.fetch=saveFetch;
  // Codex quick-add exposes manual model entry and never persists the draft key in browser storage.
  legacyBackend=false;vm.runInContext("selected='codex';runtimeState={status:'ready',info:{capabilities:{codex:{connection_validation:true}}}};providerEditor()",context);
  const addHtml=element('#editor-fields').innerHTML;

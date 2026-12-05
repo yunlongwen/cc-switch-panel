@@ -7,8 +7,10 @@
 - 新增条目使用保守的官方字段模板(context_window 取 128000,准确元数据以
   连接方"同步模型"拉到的远端目录为准时由调用方传入 metadata 覆盖)。
 """
+import hashlib
 import json
 import os
+from pathlib import Path
 
 ENTRY_TEMPLATE = {
     'display_name': '',
@@ -38,20 +40,66 @@ ENTRY_TEMPLATE = {
 }
 
 
-def _load_json(path, default):
+def _load_json(path, default, *, rebuild=False):
     try:
         with open(path, encoding='utf-8') as f:
             value = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return default
-    return value if isinstance(value, dict) else default
+    except ValueError:
+        if rebuild:
+            return default
+        raise
+    if not isinstance(value, dict):
+        if rebuild:
+            return default
+        raise ValueError('模型目录文件格式无效')
+    return value
+
+
+def _ownership(path):
+    claims = _load_json(path, {})
+    for pid, records in claims.items():
+        # Old lists recorded every requested slug, including manual entries.
+        if isinstance(records, list) and all(isinstance(s, str) for s in records):
+            claims[pid] = dict.fromkeys(records)
+        elif not isinstance(records, dict):
+            raise ValueError('模型归属文件格式无效')
+    return claims
+
+
+def _fingerprint(entry):
+    value = json.dumps(entry, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _replace_bytes(path, data):
+    tmp = str(path) + '.tmp'
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    os.replace(tmp, path)
 
 
 def _atomic_write(path, data):
-    tmp = str(path) + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    _replace_bytes(path, json.dumps(data, ensure_ascii=False, indent=2).encode())
+
+
+def _write_pair(first_path, first_data, second_path, second_data):
+    """Restore the first file on I/O failure. Callers choose a crash-safe order."""
+    first_path = Path(first_path)
+    try:
+        original = first_path.read_bytes()
+    except FileNotFoundError:
+        original = None
+    _atomic_write(first_path, first_data)
+    try:
+        _atomic_write(second_path, second_data)
+    except OSError:
+        if original is None:
+            first_path.unlink()
+        else:
+            _replace_bytes(first_path, original)
+        raise
 
 
 def _entry(slug, metadata=None):
@@ -73,11 +121,11 @@ def merge_provider(models_path, ownership_path, provider_id, slugs, metadata_by_
 
     已存在的条目不改动(先写入者持有);文件缺失或损坏时按空目录重建。
     """
-    file = _load_json(models_path, {'models': []})
+    file = _load_json(models_path, {'models': []}, rebuild=True)
     entries = file.get('models')
     if not isinstance(entries, list):
         entries = []
-    ownership = _load_json(ownership_path, {})
+    ownership = _ownership(ownership_path)
     clean = []
     seen = set()
     for s in slugs or []:
@@ -85,36 +133,59 @@ def merge_provider(models_path, ownership_path, provider_id, slugs, metadata_by_
         if slug and slug not in seen:
             seen.add(slug)
             clean.append(slug)
-    owned = set(ownership.get(provider_id) or [])
-    index = {e.get('slug'): e for e in entries if isinstance(e, dict)}
+    owned = dict(ownership.get(provider_id, {}))
+    managed = {(s, digest) for claims in ownership.values()
+               for s, digest in claims.items() if isinstance(digest, str)}
+    index = {e['slug']: e for e in entries if isinstance(e, dict) and isinstance(e.get('slug'), str)}
     added = []
     for slug in clean:
-        owned.add(slug)
-        if slug not in index:
+        if slug in index:
+            digest = _fingerprint(index[slug])
+            if (slug, digest) in managed:
+                owned[slug] = digest
+        else:
             entry = _entry(slug, (metadata_by_slug or {}).get(slug))
             entries.append(entry)
-            index[slug] = entry
+            owned[slug] = _fingerprint(entry)
             added.append(slug)
-    ownership[provider_id] = sorted(owned)
-    _atomic_write(models_path, {'models': entries})
-    _atomic_write(ownership_path, ownership)
+    changed_claims = ownership.get(provider_id, {}) != owned
+    ownership[provider_id] = owned
+    if added:
+        file['models'] = entries
+        if changed_claims:
+            # A crash between replacements can only leave a new entry unclaimed.
+            _write_pair(models_path, file, ownership_path, ownership)
+        else:
+            _atomic_write(models_path, file)
+    elif changed_claims:
+        _atomic_write(ownership_path, ownership)
     return {'added': added, 'kept': [s for s in clean if s not in added], 'total': len(entries)}
 
 
 def remove_provider(models_path, ownership_path, provider_id):
     """连接被删除时,清理它独占声明的模型;被其他连接共享的模型保留。"""
+    ownership = _ownership(ownership_path)
+    if provider_id not in ownership:
+        return {'removed': []}
+    mine = ownership.pop(provider_id)
+    others = {slug for claims in ownership.values() for slug in claims}
     file = _load_json(models_path, {'models': []})
-    entries = file.get('models') or []
-    ownership = _load_json(ownership_path, {})
-    mine = set(ownership.get(provider_id) or [])
-    others = set()
-    for pid, slugs in ownership.items():
-        if pid != provider_id:
-            others |= set(slugs or [])
-    removed = sorted(mine - others)
+    entries = file.get('models', [])
+    if not isinstance(entries, list):
+        raise ValueError('模型列表格式无效')
+    removed = set()
+    kept = []
+    for entry in entries:
+        slug = entry.get('slug') if isinstance(entry, dict) else None
+        if (isinstance(slug, str) and mine.get(slug) and slug not in others
+                and slug not in removed and mine[slug] == _fingerprint(entry)):
+            removed.add(slug)
+        else:
+            kept.append(entry)
     if removed:
-        entries = [e for e in entries if not (isinstance(e, dict) and e.get('slug') in removed)]
-        _atomic_write(models_path, {'models': entries})
-    ownership.pop(provider_id, None)
-    _atomic_write(ownership_path, ownership)
-    return {'removed': removed}
+        file['models'] = kept
+        # Release the claim first so a retry cannot delete a recreated entry.
+        _write_pair(ownership_path, ownership, models_path, file)
+    else:
+        _atomic_write(ownership_path, ownership)
+    return {'removed': sorted(removed)}

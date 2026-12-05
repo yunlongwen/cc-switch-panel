@@ -18,10 +18,10 @@ sys.path.insert(0, str(ROOT))
 from runtime_info import load_runtime
 
 ROOT_FILES = (
-    'DESIGN.md', 'README.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md',
+    'DESIGN.md', 'README.md', 'README_ZH.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md',
     'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', '.gitignore', '.env.example',
     'requirements.txt', 'requirements-dev.txt', 'Makefile', 'app.py', 'runtime_info.py',
-    'panel_settings.py', 'model_catalog.py', 'codex_diagnostics.py',
+    'panel_settings.py', 'model_catalog.py', 'models_json_manager.py', 'codex_diagnostics.py',
     'codex_connection_validation.py', 'runtime-build.json', 'index.html',
 )
 SOURCE_DIRECTORIES = (
