@@ -2,7 +2,7 @@
 
 A self-hosted web studio for managing cc-switch configuration. The product is Codex-first: it provides a dedicated model workspace and preserves the existing configuration database, while other Agents retain CLI-backed workflows and are expanded gradually.
 
-> **License status:** The maintainer has not selected a license for this project's original code. Until that decision is recorded and a `LICENSE` file is added, do not redistribute this project or treat it as an open-source release. The `make source` release gate will fail without it. Third-party components keep their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
+> **License:** MIT — see [LICENSE](LICENSE). Built on top of [CC Switch](https://github.com/farion1231/cc-switch) (MIT); third-party components keep their own licenses, see [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Features
 
@@ -13,6 +13,9 @@ A self-hosted web studio for managing cc-switch configuration. The product is Co
 - Configuration diagnostics compare saved values with the server's Codex file. They do not inspect or claim to verify an already-running Codex session.
 - CLI-backed provider, resource and Agent workflows, constrained by the installed cc-switch CLI's actual capabilities.
 - Self-contained frontend build without external CSS or JavaScript CDN dependencies.
+- Zhipu (BigModel) Responses compatibility: success payloads carrying a null `error` field, slug-based `/models` catalogs, and upstream error bodies surfaced verbatim on failure.
+- Push a connection's synced model catalog into the Codex `/model` picker (`models.json`) with per-connection ownership tracking; deleting a connection removes its sole-owned entries while shared ones are kept.
+- Interactive cc-switch prompts (e.g. provider delete) run under a pseudo-terminal with automatic confirmation so headless deployments can execute them safely.
 
 Current limitations include process-local coordination, one-worker deployment, no multi-user authorization model, no arbitrary shell, and differing feature support between Agents. See [roadmap](docs/ROADMAP.md) and [architecture](docs/ARCHITECTURE.md).
 

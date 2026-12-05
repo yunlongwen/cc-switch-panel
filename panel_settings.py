@@ -76,6 +76,8 @@ class Settings:
     db: Path
     backups: Path
     codex_config: Path
+    codex_models_json: Path
+    codex_model_ownership: Path
     public_origins: frozenset[str]
 
     @classmethod
@@ -115,5 +117,7 @@ class Settings:
             db=_absolute_path(values, 'CC_SWITCH_DB', account_home / '.cc-switch/cc-switch.db', account_home),
             backups=_absolute_path(values, 'CC_SWITCH_BACKUPS', state_home / 'ccswitch-panel/backups', account_home),
             codex_config=_absolute_path(values, 'CC_SWITCH_CODEX_CONFIG', codex_config_default, account_home),
+            codex_models_json=_absolute_path(values, 'CC_SWITCH_CODEX_MODELS_JSON', codex_home / 'models.json', account_home),
+            codex_model_ownership=_absolute_path(values, 'CC_SWITCH_CODEX_MODEL_OWNERSHIP', codex_home / 'ccswitch-model-ownership.json', account_home),
             public_origins=_origins(values.get('CC_SWITCH_PUBLIC_ORIGINS')),
         )
