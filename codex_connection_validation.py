@@ -17,10 +17,20 @@ PROTOCOLS = {'responses', 'chat', 'anthropic'}
 
 
 class ValidationError(Exception):
-    def __init__(self, category, status=None):
+    def __init__(self, category, status=None, detail=None):
         self.category = category
         self.status = status
+        self.detail = detail
         super().__init__(category)
+
+
+def _body_snippet(body, limit=200):
+    """上游响应体摘要,用于把真实失败原因透传到面板界面。"""
+    try:
+        text = (body or b'').decode('utf-8', 'replace').strip()
+    except Exception:
+        return None
+    return text[:limit] or None
 
 
 def validate_url(value):
@@ -97,7 +107,8 @@ class HttpTransport:
             request_headers = {**headers, **host_header}
             with httpx.Client(timeout=timeout, follow_redirects=follow_redirects, trust_env=False) as client:
                 request = client.build_request(method, pinned_url, headers=request_headers, content=body, extensions=extensions)
-                with client.send(request, stream=True) as response:
+                response = client.send(request, stream=True)
+                try:
                     chunks, size = [], 0
                     for chunk in response.iter_bytes():
                         size += len(chunk)
@@ -105,6 +116,8 @@ class HttpTransport:
                             raise ValidationError('response_too_large', response.status_code)
                         chunks.append(chunk)
                     return HttpResponse(response.status_code, dict(response.headers), b''.join(chunks))
+                finally:
+                    response.close()
         except ValidationError:
             raise
         except httpx.TimeoutException:
@@ -127,10 +140,11 @@ def _read_response(response):
         raise
     except Exception:
         raise ValidationError('invalid_response', response.status_code) from None
-    if not isinstance(value, dict) or 'error' in value:
-        raise ValidationError('upstream_error', response.status_code)
+    if not isinstance(value, dict) or value.get('error') is not None:
+        # 智谱等网关的成功响应带 "error": null 字段,仅把非空 error 视为失败
+        raise ValidationError('upstream_error', response.status_code, _body_snippet(response.body))
     if response.status_code < 200 or response.status_code >= 300:
-        raise ValidationError('upstream_error', response.status_code)
+        raise ValidationError('upstream_error', response.status_code, _body_snippet(response.body))
     return value
 
 
@@ -147,7 +161,7 @@ def _request(method, url, api_key, wire_api, payload, transport=None):
     except Exception:
         raise ValidationError('network_error') from None
     if response.status_code < 200 or response.status_code >= 300:
-        raise ValidationError('upstream_error', response.status_code)
+        raise ValidationError('upstream_error', response.status_code, _body_snippet(response.body))
     return _read_response(response)
 
 
@@ -157,13 +171,20 @@ def fetch_models(base_url, api_key, wire_api, transport=None):
     response = (transport or HttpTransport()).request('GET', base + '/models', _headers(api_key, wire_api), None,
                                                        REQUEST_TIMEOUT, False)
     value = _read_response(response)
+    value = _read_response(response)
     data = value.get('data')
+    if not isinstance(data, list) and isinstance(value.get('models'), list):
+        data = value.get('models')  # 智谱 /api/v1 返回 {"models": [...]}
     if not isinstance(data, list):
-        raise ValidationError('invalid_response', response.status_code)
+        raise ValidationError('invalid_response', response.status_code, _body_snippet(response.body))
     models = []
     for entry in data:
-        if isinstance(entry, dict) and isinstance(entry.get('id'), str) and entry['id'].strip() and entry['id'] not in models:
-            models.append(entry['id'])
+        if isinstance(entry, dict):
+            mid = entry.get('id')
+            if not isinstance(mid, str):
+                mid = entry.get('slug')  # 智谱 /api/v1 模型条目用 slug 而非 id
+            if isinstance(mid, str) and mid.strip() and mid not in models:
+                models.append(mid)
     return models
 
 
@@ -187,7 +208,8 @@ def probe_model(base_url, api_key, wire_api, model, transport=None):
     else:
         valid_response = isinstance(result.get('id'), str) and isinstance(result.get('content'), list)
     if not valid_response:
-        raise ValidationError('invalid_response')
+        raise ValidationError('invalid_response', None,
+                              _body_snippet(json.dumps(result, ensure_ascii=False).encode()))
     return {'ok': True, 'elapsed_ms': max(0, round((time.monotonic() - started) * 1000))}
 
 
