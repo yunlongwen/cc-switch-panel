@@ -118,3 +118,49 @@ def test_receipt_is_bound_to_sensitive_fields_expires_and_is_consumed_once(monke
     assert not receipts.consume(receipt, 'https://api.example/v1', 'other', 'responses', 'm')
     now[0] += 31
     assert not receipts.consume(receipt, 'https://api.example/v1', 'secret', 'responses', 'm')
+
+
+def test_read_response_accepts_null_error_field():
+    """智谱成功响应带 "error": null,不得视为失败。"""
+    body = b'{"error":null,"id":"resp_1","output":[{"content":[{"text":"OK"}]}]}'
+    value = validation._read_response(Response(body=body))
+    assert value['id'] == 'resp_1'
+
+
+def test_read_response_upstream_error_includes_body_snippet():
+    with pytest.raises(validation.ValidationError) as excinfo:
+        validation._read_response(Response(status=401, body='{"code":401,"msg":"令牌已过期或验证不正确"}'.encode('utf-8')))
+    assert excinfo.value.category == 'upstream_error'
+    assert excinfo.value.status == 401
+    assert '令牌已过期' in (excinfo.value.detail or '')
+
+
+def test_fetch_models_parses_zhipu_models_shape_with_slug_entries():
+    body = b'{"models":[{"slug":"glm-5.4","display_name":"glm-5.4"},{"slug":"glm-5-turbo","display_name":"glm-5-turbo"}]}'
+    models = validation.fetch_models('https://open.bigmodel.cn/api/v1', 'secret', 'responses',
+                                     transport=Transport(Response(body=body)))
+    assert models == ['glm-5.4', 'glm-5-turbo']
+
+
+def test_fetch_models_still_parses_openai_data_shape():
+    models = validation.fetch_models('https://api.example/v1', 'secret', 'responses',
+                                     transport=Transport())
+    assert models == ['model-a']
+
+
+def test_probe_model_accepts_zhipu_success_with_null_error():
+    body = b'{"error":null,"id":"resp_9","output":[{"content":[{"text":"OK"}]}]}'
+    transport = Transport(Response(body=body))
+    result = validation.probe_model('https://open.bigmodel.cn/api/v1', 'secret', 'responses', 'glm-5.4',
+                                    transport=transport)
+    assert result['ok'] is True
+
+
+def test_probe_model_upstream_error_carries_snippet():
+    transport = Transport(Response(status=401, body='{"code":401,"msg":"令牌已过期或验证不正确"}'.encode('utf-8')))
+    with pytest.raises(validation.ValidationError) as excinfo:
+        validation.probe_model('https://open.bigmodel.cn/api/v1', 'bad-key', 'responses', 'glm-5.4',
+                               transport=transport)
+    assert excinfo.value.category == 'upstream_error'
+    assert excinfo.value.status == 401
+    assert '令牌已过期' in (excinfo.value.detail or '')

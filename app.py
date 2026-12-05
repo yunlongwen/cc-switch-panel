@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import sqlite3
 import stat
 import subprocess
@@ -11,6 +12,8 @@ import threading
 import uuid
 import tomllib
 import time
+
+import models_json_manager as models_file
 from pathlib import Path
 from contextlib import contextmanager
 
@@ -28,6 +31,8 @@ ROOT = Path(__file__).parent
 RUNTIME_INFO = load_runtime(ROOT)
 SETTINGS = Settings.from_env()
 CC = SETTINGS.cc
+MODELS_JSON = Path(os.path.expanduser('~/.codex/models.json'))
+MODEL_OWNERSHIP = Path(os.path.expanduser('~/.codex/ccswitch-model-ownership.json'))
 DB = SETTINGS.db
 BACKUPS = SETTINGS.backups
 CODEX_CONFIG = SETTINGS.codex_config
@@ -79,6 +84,48 @@ def cli(args, selected='codex'):
     if code:
         raise HTTPException(400, out or f'cc-switch 退出码 {code}')
     return {'ok': True, 'output': out, 'message': '操作完成'}
+
+
+def run_pty(args, selected='codex', timeout=60, answer='y\n'):
+    """经伪终端执行 cc-switch:用于必须交互确认的子命令(如 provider delete 会读 /dev/tty)。"""
+    import pty as _pty
+    argv = [CC, '--app', agent(selected), *args]
+    pid, fd = _pty.fork()
+    if pid == 0:
+        os.environ['TERM'] = 'dumb'
+        os.environ['NO_COLOR'] = '1'
+        os.execv(argv[0], argv)
+    output = ''
+    sent = False
+    start = time.monotonic()
+    status = None
+    while time.monotonic() - start < timeout:
+        r, _, _ = select.select([fd], [], [], 0.3)
+        if r:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                chunk = b''
+            text = chunk.decode('utf-8', 'replace')
+            output += text
+            if not sent and '?' in text:
+                os.write(fd, answer.encode())
+                sent = True
+        done, exitcode = os.waitpid(pid, os.WNOHANG)
+        if done:
+            status = exitcode >> 8
+            break
+    else:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+        raise HTTPException(504, '命令执行超时；请刷新状态确认结果后再操作')
+    try:
+        os.read(fd, 4096)
+    except OSError:
+        pass
+    os.close(fd)
+    output = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', output)
+    return status if status is not None else 1, output.strip()
 
 
 @contextmanager
@@ -306,6 +353,8 @@ def codex_connection_models(p: CodexConnectionDraft):
         body = {'error': '无法获取模型目录', 'category': exc.category}
         if exc.status is not None:
             body['status'] = exc.status
+        if exc.detail:
+            body['error'] += f'（上游 HTTP {exc.status if exc.status is not None else "?"}: {exc.detail}）'
         raise HTTPException(502, body)
     with CONNECTION_MODEL_LOCK:
         CONNECTION_MODEL_DIRECTORIES.put(base, p.api_key, p.wire_api, models)
@@ -321,6 +370,8 @@ def codex_connection_validate(p: CodexConnectionDraft):
         body = {'error': '模型请求检测未通过', 'category': exc.category}
         if exc.status is not None:
             body['status'] = exc.status
+        if exc.detail:
+            body['error'] += f'（上游 HTTP {exc.status if exc.status is not None else "?"}: {exc.detail}）'
         raise HTTPException(502, body)
     with CONNECTION_RECEIPTS_LOCK:
         receipt = CONNECTION_RECEIPTS.issue(base, p.api_key, p.wire_api, p.model)
@@ -426,9 +477,34 @@ def edit_provider(pid: str, p: Provider, app: str = 'codex'):
     return {'ok': True, 'message': '配置已保存', 'output': ''}
 
 
+@app.post('/api/codex/providers/{pid}/push-models')
+def push_models_to_codex_file(pid: str, app: str = 'codex'):
+    """把该连接“同步模型”得到的目录并入 codex /model 选择列表(models.json)。"""
+    with database() as con:
+        row = con.execute("SELECT settings_config FROM providers WHERE app_type='codex' AND id=?", (pid,)).fetchone()
+        cat = con.execute("SELECT models FROM panel_model_catalog WHERE app_type='codex' AND provider_id=?", (pid,)).fetchone() if row else None
+    if not row:
+        raise HTTPException(404, 'Codex 连接不存在')
+    slugs = json.loads(cat['models']) if cat and cat['models'] else []
+    if not isinstance(slugs, list) or not slugs:
+        raise HTTPException(400, '该连接还没有已同步的模型目录；请先在模型工作台点“同步模型”')
+    result = models_file.merge_provider(MODELS_JSON, MODEL_OWNERSHIP, pid, slugs)
+    return {'ok': True, 'message': f"已并入 /model：新增 {len(result['added'])} 个，目录共 {result['total']} 个",
+            'added': result['added'], 'total': result['total']}
+
+
 @app.delete('/api/providers/{pid}')
 def delete_provider(pid: str, app: str = 'codex'):
-    return cli(['provider', 'delete', pid], app)
+    # provider delete 会弹交互确认(读 /dev/tty),无 TTY 环境必须走 pty 自动应答
+    with LOCK:
+        code, output = run_pty(['provider', 'delete', pid], app, timeout=60)
+    if code:
+        raise HTTPException(400, output or f'cc-switch 退出码 {code}')
+    try:
+        models_file.remove_provider(MODELS_JSON, MODEL_OWNERSHIP, pid)
+    except Exception:
+        pass  # /model 目录清理是尽力而为,不影响删除本身
+    return {'ok': True, 'output': output, 'message': '连接已删除'}
 
 
 @app.post('/api/providers/{pid}/{action}')
@@ -960,13 +1036,27 @@ def codex_remote_models(pid: str):
         raise HTTPException(404, 'Codex 连接不存在')
     cfg = json.loads(row['settings_config'])
     code, output = run_cc(['provider', 'fetch-models', pid], 'codex', timeout=45)
-    if code:
-        raise HTTPException(400, output or '未能获取可用模型')
     models = []
-    for line in output.splitlines():
-        match = re.match(r'^\s*[│┃|]\s*\d+\s*[┆│┃|]\s*([^│┃|]+?)\s*[│┃|]', line)
-        if match and match[1].strip() not in models:
-            models.append(match[1].strip())
+    if code == 0:
+        for line in output.splitlines():
+            match = re.match(r'^\s*[│┃|]\s*\d+\s*[┆│┃|]\s*([^│┃|]+?)\s*[│┃|]', line)
+            if match and match[1].strip() not in models:
+                models.append(match[1].strip())
+    else:
+        # 回退:CLI 不识别的目录形状(如智谱 {"models":[...]})改由面板直连拉取
+        toml = cfg.get('config', '') or ''
+        m_base = re.search(r'base_url\s*=\s*"([^"]+)"', toml)
+        m_wire = re.search(r'wire_api\s*=\s*"([^"]+)"', toml)
+        auth = cfg.get('auth') or {}
+        key = next((v for v in auth.values() if isinstance(v, str) and len(v) >= 20), '')
+        if not (m_base and m_wire and key):
+            raise HTTPException(400, output or '未能获取可用模型')
+        try:
+            models = connection_validation.fetch_models(m_base.group(1), key, m_wire.group(1))
+            output = f"{output}\n(已通过面板直连回退获取 {len(models)} 个模型)"
+        except connection_validation.ValidationError as exc:
+            detail = f": {exc.detail}" if getattr(exc, 'detail', None) else ''
+            raise HTTPException(400, f"{output or '未能获取可用模型'}（{exc.category}{detail}）")
     updated_at = None
     if models:
         with LOCK:
