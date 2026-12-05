@@ -213,7 +213,7 @@ def test_export_excludes_local_vendor_agent_alias_symlink(tmp_path):
     assert result.returncode == 0, result.stderr
     with tarfile.open(output, 'r:gz') as archive:
         names = set(archive.getnames())
-    assert not any(name.startswith('cc-switch-studio/tools/superpowers/') for name in names)
+    assert not any(name.startswith('cc-switch-panel/tools/superpowers/') for name in names)
 
 
 def test_export_is_deterministic_and_excludes_local_state(tmp_path):
@@ -241,15 +241,15 @@ def test_export_is_deterministic_and_excludes_local_state(tmp_path):
         names = set(archive.getnames())
         text = '\n'.join(archive.extractfile(name).read().decode('utf-8', 'ignore')
                          for name in names if archive.getmember(name).isfile())
-    assert 'cc-switch-studio/README.md' in names
-    assert 'cc-switch-studio/AGENTS.md' not in names
-    assert not any(name.startswith('cc-switch-studio/tools/superpowers/') for name in names)
-    assert 'cc-switch-studio/tools/superpowers-source.json' not in names
-    assert 'cc-switch-studio/scripts/codex-superpowers' not in names
-    assert 'cc-switch-studio/tests/test_superpowers_launcher.py' not in names
-    assert not any(name.startswith('cc-switch-studio/docs/superpowers/') for name in names)
-    assert 'cc-switch-studio/LICENSE' in names
-    assert 'cc-switch-studio/.env.example' in names, 'the safe template belongs in source exports'
+    assert 'cc-switch-panel/README.md' in names
+    assert 'cc-switch-panel/AGENTS.md' not in names
+    assert not any(name.startswith('cc-switch-panel/tools/superpowers/') for name in names)
+    assert 'cc-switch-panel/tools/superpowers-source.json' not in names
+    assert 'cc-switch-panel/scripts/codex-superpowers' not in names
+    assert 'cc-switch-panel/tests/test_superpowers_launcher.py' not in names
+    assert not any(name.startswith('cc-switch-panel/docs/superpowers/') for name in names)
+    assert 'cc-switch-panel/LICENSE' in names
+    assert 'cc-switch-panel/.env.example' in names, 'the safe template belongs in source exports'
     assert not any(name.endswith(('private.db', 'auth.json', 'tools/superpowers-installation.json', '.env.local', 'cache.pyc')) for name in names)
     assert database_secret not in text
     assert auth_secret not in text
@@ -334,7 +334,7 @@ def test_exported_archive_extracts_and_rebuilds_frontend(tmp_path):
     extracted.mkdir()
     with tarfile.open(archive_path, 'r:gz') as archive:
         archive.extractall(extracted, filter='data')
-    project = extracted / 'cc-switch-studio'
+    project = extracted / 'cc-switch-panel'
     subprocess.run([sys.executable, 'scripts/build_frontend.py'], cwd=project, check=True,
                    capture_output=True, text=True)
     result = subprocess.run([sys.executable, '-m', 'pytest', '-q', 'tests/test_ui_bundle.py'],

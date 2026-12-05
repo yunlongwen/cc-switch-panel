@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT_SLUG = 'cc-switch-studio'
+PROJECT_SLUG = 'cc-switch-panel'
 ARCHIVE_FILENAME = f'{PROJECT_SLUG}-source.tar.gz'
 sys.path.insert(0, str(ROOT))
 

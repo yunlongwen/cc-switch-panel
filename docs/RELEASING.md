@@ -1,6 +1,6 @@
 # Release checklist
 
-CC Switch Studio is under active pre-release development. A public release must not imply live-service deployment, browser acceptance, or verification of an Agent process that has not been tested.
+CC Switch Panel is under active pre-release development. A public release must not imply live-service deployment, browser acceptance, or verification of an Agent process that has not been tested.
 
 ## Before a source release
 

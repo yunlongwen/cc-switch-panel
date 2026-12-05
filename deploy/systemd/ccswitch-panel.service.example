@@ -1,5 +1,5 @@
 [Unit]
-Description=CC Switch Studio
+Description=CC Switch Panel
 After=network.target
 
 [Service]
