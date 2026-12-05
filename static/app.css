@@ -37,4 +37,26 @@ dialog.search-dialog{width:min(590px,94vw);padding:0;border-radius:15px;margin-t
 .resource-toolbar,.resource-states,.resource-toggle{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .resource-toolbar{margin:0 0 18px}.resource-toolbar button{font-size:12px}
 .resource-states .pill{font-size:11px}.resource-toggle input{margin:0}
+.skill-market{margin:0 0 26px;padding:0 0 22px;border-bottom:1px solid var(--line)}
+.skill-market-heading,#skill-market-form,.skill-market-field,#skill-market-results li,.skill-market-meta{display:flex;align-items:center;gap:10px}
+.skill-market-heading{justify-content:space-between;margin-bottom:12px}
+.skill-market-heading h2{font-size:17px;margin:0}
+.skill-market-heading a,.skill-market-info a{color:var(--accent);text-decoration:none}
+.skill-market-heading a{font-size:12px}
+.skill-market a:hover{text-decoration:underline}
+.skill-market-field{flex:1;min-width:0;padding:0 13px;background:var(--surface);border:1px solid var(--line);border-radius:9px;color:var(--muted)}
+.skill-market-field:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+#skill-market-query{width:100%;min-width:0;height:42px;margin:0;padding:0;border:0;background:transparent;color:var(--ink);font-size:14px;outline:0;box-shadow:none}
+#skill-market-form button{min-height:44px}
+#skill-market-status{margin:12px 0 0;font-size:12px;color:var(--secondary);overflow-wrap:anywhere}
+#skill-market-status:empty,#skill-market-results:empty{margin:0}
+#skill-market-results{list-style:none;padding:0;margin:8px 0 0}
+#skill-market-results li{justify-content:space-between;padding:13px 0;border-top:1px solid var(--line)}
+.skill-market-info{min-width:0;overflow-wrap:anywhere}
+.skill-market-info a{color:var(--ink);font-weight:600}
+.skill-market-meta{gap:2px 14px;flex-wrap:wrap;margin-top:2px;color:var(--secondary);font-size:12px}
+.skill-market-meta code{font-family:var(--mono);overflow-wrap:anywhere}
+.skill-market-state,#skill-market-results button{flex:none;font-size:12px}
+.skill-market-state{color:var(--secondary)}
+@media(max-width:550px){.skill-market-meta{display:grid}.skill-market-info a{font-size:14px}#skill-market-results button{min-height:44px}#skill-market-query{font-size:16px}}
 @media(max-width:550px){#editor{width:96vw;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);overflow-y:auto;padding:18px}#editor .form-row{grid-template-columns:minmax(0,1fr);gap:0}#editor .dialog-footer{flex-wrap:wrap;gap:8px;margin-top:18px;padding-top:15px}#editor .dialog-footer .primary{margin-left:auto}}

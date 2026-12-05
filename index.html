@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#f7f7fa">
 <title>CC Switch Panel · Agent 工作空间</title>
-<meta name="ccswitch-build" content="dbce90d4b11f">
+<meta name="ccswitch-build" content="edc7675556a0">
 <style>
 /* CC Switch Workspace — product UI, 8 px spacing, local assets only. */
 :root{color-scheme:light;--bg:#f7f7fa;--surface:#fff;--subtle:#fafafd;--ink:#292735;--secondary:#6e6c7e;--muted:#9693a6;--line:#ebeaf1;--accent:#7658ec;--accent-hover:#6445d7;--accent-soft:#f1edff;--green:#269977;--green-soft:#edf8f2;--red:#d4546b;--red-soft:#fff0f3;--orange:#ad7a3f;--sidebar:#171720;--side-text:#a6a2b5;--side-hover:#23222e;--radius:16px;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;--shadow:0 4px 20px #24213e04}
@@ -43,6 +43,28 @@ dialog.search-dialog{width:min(590px,94vw);padding:0;border-radius:15px;margin-t
 .resource-toolbar,.resource-states,.resource-toggle{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .resource-toolbar{margin:0 0 18px}.resource-toolbar button{font-size:12px}
 .resource-states .pill{font-size:11px}.resource-toggle input{margin:0}
+.skill-market{margin:0 0 26px;padding:0 0 22px;border-bottom:1px solid var(--line)}
+.skill-market-heading,#skill-market-form,.skill-market-field,#skill-market-results li,.skill-market-meta{display:flex;align-items:center;gap:10px}
+.skill-market-heading{justify-content:space-between;margin-bottom:12px}
+.skill-market-heading h2{font-size:17px;margin:0}
+.skill-market-heading a,.skill-market-info a{color:var(--accent);text-decoration:none}
+.skill-market-heading a{font-size:12px}
+.skill-market a:hover{text-decoration:underline}
+.skill-market-field{flex:1;min-width:0;padding:0 13px;background:var(--surface);border:1px solid var(--line);border-radius:9px;color:var(--muted)}
+.skill-market-field:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+#skill-market-query{width:100%;min-width:0;height:42px;margin:0;padding:0;border:0;background:transparent;color:var(--ink);font-size:14px;outline:0;box-shadow:none}
+#skill-market-form button{min-height:44px}
+#skill-market-status{margin:12px 0 0;font-size:12px;color:var(--secondary);overflow-wrap:anywhere}
+#skill-market-status:empty,#skill-market-results:empty{margin:0}
+#skill-market-results{list-style:none;padding:0;margin:8px 0 0}
+#skill-market-results li{justify-content:space-between;padding:13px 0;border-top:1px solid var(--line)}
+.skill-market-info{min-width:0;overflow-wrap:anywhere}
+.skill-market-info a{color:var(--ink);font-weight:600}
+.skill-market-meta{gap:2px 14px;flex-wrap:wrap;margin-top:2px;color:var(--secondary);font-size:12px}
+.skill-market-meta code{font-family:var(--mono);overflow-wrap:anywhere}
+.skill-market-state,#skill-market-results button{flex:none;font-size:12px}
+.skill-market-state{color:var(--secondary)}
+@media(max-width:550px){.skill-market-meta{display:grid}.skill-market-info a{font-size:14px}#skill-market-results button{min-height:44px}#skill-market-query{font-size:16px}}
 @media(max-width:550px){#editor{width:96vw;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);overflow-y:auto;padding:18px}#editor .form-row{grid-template-columns:minmax(0,1fr);gap:0}#editor .dialog-footer{flex-wrap:wrap;gap:8px;margin-top:18px;padding-top:15px}#editor .dialog-footer .primary{margin-left:auto}}
 
 </style>
@@ -102,6 +124,7 @@ const pages = {models:['让模型配置，回归简单。','为 Codex 选择合�
 let selected='codex', page='models', state=null, items=[], commandPath=[], commandInfo=null, editor=null, requestId=0;
 let modelProvider=null, codexDetail=null, dirty=false, baseline='', remoteModels=[], toastTimer, loginJob=null, loginTimer=null, confirmResolve=null;
 let skillCapabilities={},resourceFeedback=null,resourceBusy=false,resourceDraft=false,resourceListReady=false,resourceWriteError=null;
+let marketQuery='',marketRows=[],marketMessage='',marketSequence=0,marketSearching=false,marketInstalling=false;
 const managedResource=()=>selected==='codex'&&['mcp','skills'].includes(page);
 const resourceSupported=()=>managedResource()&&runtimeCapability(page+'_management');
 function normalizeWorkspaceState(raw){
@@ -249,6 +272,12 @@ function renderAgents(){
 function loadingMarkup(){return '<div class="skeleton hero-skeleton"></div><div class="skeleton-grid"><div class="skeleton form-skeleton"></div><div class="skeleton form-skeleton"></div></div>'}
 async function load(options={}){
   const id=++requestId,target=selected;
+  marketSequence++;
+  if(marketSearching||page!=='skills'||selected!=='codex'){
+    marketRows=[];marketMessage='';
+    if(page!=='skills'||selected!=='codex')marketQuery='';
+  }
+  marketSearching=false;
   resourceListReady=false;skillCapabilities={};resourceFeedback=options.resourceFeedback||null;resourceWriteError=null;
   $('#create').disabled=false;
   if(managedResource())$('#create').hidden=true;
@@ -361,6 +390,87 @@ function skillButton(action,id=''){
   if(!resourceSupported()||skillCapabilities[action]!==true)return '';
   return `<button type="button" data-skill-action="${action}" data-id="${esc(id)}"${action==='uninstall'?' class="danger"':''}${resourceWriteError&&action!=='discover'?' disabled':''}>${skillActions[action]}</button>`;
 }
+function marketAvailable(){
+  return page==='skills'&&resourceListReady&&resourceSupported()&&skillCapabilities.marketplace===true;
+}
+function marketMarkup(){
+  return `<section class="skill-market" aria-labelledby="skill-market-title">
+    <div class="skill-market-heading"><h2 id="skill-market-title">技能市场</h2><a href="https://skills.sh/" target="_blank" rel="noreferrer">skills.sh ↗</a></div>
+    <form id="skill-market-form" role="search" aria-label="搜索技能市场">
+      <div class="skill-market-field">${icon('search')}<input id="skill-market-query" type="search" aria-label="搜索 skills.sh 技能" placeholder="搜索 skills.sh 技能…" maxlength="100" required value="${esc(marketQuery)}"></div>
+      <button type="submit" class="primary">搜索</button>
+    </form>
+    <p id="skill-market-status" role="status" tabindex="-1"></p><ul id="skill-market-results" aria-label="技能搜索结果"></ul>
+  </section>`;
+}
+function marketDirectory(skill){
+  return items.find(row=>row.directory===skill.skillId);
+}
+function renderMarketResults(){
+  if(!marketAvailable())return;
+  const list=$('#skill-market-results');
+  $('#skill-market-query').disabled=marketInstalling;
+  $('#skill-market-form button[type="submit"]').disabled=marketInstalling;
+  $('#skill-market-status').textContent=marketMessage;
+  list.setAttribute('aria-busy',String(marketSearching));
+  list.innerHTML=marketRows.map(skill=>{
+    const directory=marketDirectory(skill);
+    let label='';
+    if(directory)label=directory.source?.toLowerCase()===skill.source.toLowerCase()?'已安装':'同名目录已占用';
+    else if(skillCapabilities.install!==true||skillCapabilities.enable!==true||resourceWriteError)label='当前无法安装';
+    const action=label?`<span class="skill-market-state">${esc(label)}</span>`:
+      `<button type="button" data-market-source="${esc(skill.source)}" data-market-install="${esc(skill.skillId)}" aria-label="安装 ${esc(skill.name)}"${marketInstalling?' disabled':''}>安装</button>`;
+    const link='https://skills.sh/'+skill.source.split('/').map(encodeURIComponent).join('/')+'/'+encodeURIComponent(skill.skillId);
+    const count=Number.isSafeInteger(skill.installs)?`<span>安装 ${skill.installs.toLocaleString('zh-CN')} 次</span>`:'';
+    return `<li><div class="skill-market-info"><a href="${esc(link)}" target="_blank" rel="noreferrer">${esc(skill.name)}</a><div class="skill-market-meta"><code>${esc(skill.source)} · ${esc(skill.skillId)}</code>${count}</div></div>${action}</li>`;
+  }).join('');
+}
+function editMarketQuery(value){
+  marketSequence++;marketQuery=value;marketRows=[];marketMessage='';marketSearching=false;
+  renderMarketResults();
+}
+async function searchSkillMarket(){
+  if(!marketAvailable()||marketInstalling)return;
+  const query=$('#skill-market-query').value.trim(),sequence=++marketSequence;
+  marketQuery=query;marketRows=[];marketSearching=Array.from(query).length>=2;
+  marketMessage=marketSearching?'正在搜索 skills.sh…':'请输入至少 2 个字符的关键词。';
+  renderMarketResults();
+  if(!marketSearching)return;
+  try{
+    const response=await api('/api/codex/skills/marketplace?q='+encodeURIComponent(query));
+    if(sequence!==marketSequence)return;
+    if(!Array.isArray(response.items)||!response.items.every(row=>row&&['source','skillId','name'].every(key=>typeof row[key]==='string'&&row[key].length)))throw new Error('市场返回了无效的搜索结果。');
+    marketRows=response.items;
+    marketMessage=marketRows.length?`找到 ${marketRows.length} 个匹配技能`:`没有找到与“${query}”匹配的技能。`;
+  }catch(error){
+    if(sequence!==marketSequence)return;
+    marketMessage=`搜索失败：${error.message}`;
+  }finally{
+    if(sequence===marketSequence){marketSearching=false;renderMarketResults()}
+  }
+}
+async function installMarketSkill(source,skillId){
+  if(!marketAvailable()||resourceBusy||resourceWriteError||skillCapabilities.install!==true||skillCapabilities.enable!==true)return;
+  const skill=marketRows.find(row=>row.source===source&&row.skillId===skillId);
+  if(!skill||marketDirectory(skill))return;
+  const current=requestId,sequence=marketSequence;
+  const confirmed=await ask('安装市场技能？',`${skill.name}\nGitHub 仓库：${source}\n技能：${skillId}\n将安装到服务器的共享技能库，并为 Codex 启用。`,'确认安装');
+  if(!confirmed||current!==requestId||sequence!==marketSequence||resourceBusy)return;
+  resourceBusy=true;marketInstalling=true;marketMessage=`正在安装 ${skill.name}…`;
+  renderMarketResults();
+  try{
+    const response=await post('/api/codex/skills/marketplace/install',{source,skillId,name:skill.name});
+    if(current!==requestId)return;
+    if(response.ok!==true||response.stage!=='verified')throw new Error('未能核对安装结果，请刷新技能列表。');
+    marketMessage=response.message||`已安装 ${skill.name}。`;
+    await load();
+    if(marketAvailable())$('#skill-market-status').focus();
+  }catch(error){
+    if(current===requestId)marketMessage=`安装失败：${error.message}`;
+  }finally{
+    resourceBusy=false;marketInstalling=false;renderMarketResults();
+  }
+}
 function renderCodexResources(){
   const mcp=page==='mcp',supported=resourceSupported();
   const fileStates=mcp?{matched:'服务器文件一致',mismatch:'服务器文件有差异'}:{present:'Codex 目录已找到技能',absent:'Codex 目录中没有此技能'};
@@ -382,7 +492,8 @@ function renderCodexResources(){
   const compat=resourceWriteError?`<p class="notice error" role="alert">${esc(resourceWriteError)}</p>`:supported?'':'<p class="notice">当前服务支持查看已保存的资源。更新并重启面板服务后可编辑并核对文件。</p>';
   const buttons=mcp?'':skillButton('discover')+skillButton('sync');
   const blank=`<div class="empty"><strong>${mcp?'还没有 MCP 服务':'还没有已安装技能'}</strong></div>`;
-  $('#content').innerHTML=toolbar(mcp?'已保存的 MCP 服务':'已安装技能',items.length)+notice+compat+(buttons?`<div class="resource-toolbar">${buttons}</div>`:'')+`<div class="cards">${cards||blank}</div>`;
+  $('#content').innerHTML=(marketAvailable()?marketMarkup():'')+toolbar(mcp?'已保存的 MCP 服务':'已安装技能',items.length)+notice+compat+(buttons?`<div class="resource-toolbar">${buttons}</div>`:'')+`<div class="cards">${cards||blank}</div>`;
+  renderMarketResults();
 }
 function openCodexMcp(id){
   if(resourceWriteError||!resourceListReady||!resourceSupported()||page!=='mcp')return;
@@ -738,6 +849,7 @@ document.addEventListener('click',event=>{const b=event.target.closest('button')
 else if(b.dataset.delete){if(!await ask('删除此服务连接？','此操作会删除保存的供应商配置。当前生效连接通常需要先切换后才能删除。','删除连接',true))return;const r=await api('/api/providers/'+encodeURIComponent(b.dataset.delete),{method:'DELETE'});toast(r.message||'连接已删除');await load()}
   else if(b.hasAttribute('data-resource-edit'))resourceEditor(b.dataset.resourceEdit);
   else if(b.hasAttribute('data-mcp-sync'))await retryMcp(b.dataset.mcpSync);
+  else if(b.hasAttribute('data-market-install'))await installMarketSkill(b.dataset.marketSource,b.dataset.marketInstall);
   else if(b.dataset.skillAction){
     const action=b.dataset.skillAction;
     if(action==='discover'||action==='install')skillEditor(action);
@@ -752,9 +864,12 @@ else if(b.dataset.delete){if(!await ask('删除此服务连接？','此操作会
   else if(b.id==='cancel-login'){await post('/api/jobs/'+loginJob+'/cancel');clearTimeout(loginTimer);$('#login-dialog').close();loginJob=null}
   else if(b.id==='close-login'){$('#login-dialog').close();loginJob=null;await load()}
 })});
-document.addEventListener('input',event=>{if(editor?.kind.startsWith('codex-')&&event.target.closest?.('#editor-form'))resourceDraft=true;if(event.target.closest?.('#editor-form')&&editor?.quickAdd&&['f-base_url','f-api_key','f-model'].includes(event.target.id))draftChanged();if(event.target.id==='model-search'){libraryQuery=event.target.value;renderCatalog()}if(event.target.id==='command-search-input'){searchCursor=0;renderWorkspaceSearch()}if(event.target.id==='search'){const value=event.target.value.toLowerCase();document.querySelectorAll('[data-search]').forEach(el=>el.hidden=!el.dataset.search.includes(value))}if(event.target.closest?.('#model-form'))syncDraft()});
+document.addEventListener('input',event=>{
+  if(event.target.id==='skill-market-query'){editMarketQuery(event.target.value);return}
+  if(editor?.kind.startsWith('codex-')&&event.target.closest?.('#editor-form'))resourceDraft=true;if(event.target.closest?.('#editor-form')&&editor?.quickAdd&&['f-base_url','f-api_key','f-model'].includes(event.target.id))draftChanged();if(event.target.id==='model-search'){libraryQuery=event.target.value;renderCatalog()}if(event.target.id==='command-search-input'){searchCursor=0;renderWorkspaceSearch()}if(event.target.id==='search'){const value=event.target.value.toLowerCase();document.querySelectorAll('[data-search]').forEach(el=>el.hidden=!el.dataset.search.includes(value))}if(event.target.closest?.('#model-form'))syncDraft()});
 document.addEventListener('change',async event=>{if(event.target.closest?.('#editor-form')&&editor?.quickAdd&&event.target.id==='f-wire_api')draftChanged();if(event.target.id==='model-provider'){const next=event.target.value;event.target.value=modelProvider;if(savingModel||!await canLeave())return;dirty=false;modelProvider=next;await load()}else if(event.target.closest?.('#model-form'))syncDraft()});
 document.addEventListener('submit',async event=>{
+  if(event.target.id==='skill-market-form'){event.preventDefault();await searchSkillMarket();return}
   if(event.target.id==='model-form'){await saveModel(event);return}
   if(event.target.id!=='command-form')return;
   event.preventDefault();const values={};event.target.querySelectorAll('[data-field]').forEach(el=>{if(el.type==='checkbox'){if(el.checked)values[el.dataset.field]=true}else if(el.value.trim())values[el.dataset.field]=el.value});

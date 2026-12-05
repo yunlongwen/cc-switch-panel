@@ -12,7 +12,7 @@ test:
 
 check: build test
 	$(NODE) --check static/app.js
-	$(PYTHON) -m py_compile app.py panel_settings.py runtime_info.py model_catalog.py models_json_manager.py codex_diagnostics.py codex_connection_validation.py
+	$(PYTHON) -m py_compile app.py panel_settings.py runtime_info.py model_catalog.py models_json_manager.py skill_marketplace.py codex_diagnostics.py codex_connection_validation.py
 
 doctor:
 	$(PYTHON) scripts/doctor.py

@@ -651,6 +651,86 @@ vm.runInContext(fs.readFileSync('static/app.js','utf8'),context);
  assert(!skillMarkup.includes('data-skill-action="uninstall"')&&!skillMarkup.includes('data-skill-action="discover"'));
  assert(element('#create').hidden,'unavailable install action stays hidden');
  assert(!resourceReads.some(path=>path.includes('/skills/discover')),'opening skills never polls remote sources');
+ assert(!skillMarkup.includes('id="skill-market-form"'),'older services do not advertise the marketplace');
+ skillCapabilities.marketplace=true;
+ skillCapabilities.install=true;
+ await vm.runInContext('load()',context);
+ assert.match(element('#content').innerHTML,/id="skill-market-form"/);
+ assert(!resourceReads.some(path=>path.includes('/marketplace')),'opening the market does not contact skills.sh');
+ const marketRow={name:'Demo <skill>',source:'acme/tools',skillId:'demo-skill',installs:87};
+ let pendingSearch,marketError=false,marketSearches=[],marketInstalled=false,failInstall;
+ let rejectFirstInstall=true;
+ context.fetch=async(path,options={})=>{
+  if(path.startsWith('/api/codex/skills/marketplace?')){
+   marketSearches.push(path);
+   const q=new URL(path,'http://panel.test').searchParams.get('q');
+   if(q==='first')await new Promise(resolve=>pendingSearch=resolve);
+   if(marketError)return {ok:false,status:502,json:async()=>({error:'上游搜索暂不可用'})};
+   return {ok:true,json:async()=>({ok:true,items:q==='none'?[]:[{...marketRow,name:q==='first'?'Stale result':marketRow.name}]})};
+  }
+  if(path.startsWith('/api/codex/skills/marketplace/install')){
+   if(rejectFirstInstall){
+    await new Promise(resolve=>failInstall=resolve);
+    return {ok:false,status:503,json:async()=>({error:'仓库读取失败'})};
+   }
+   marketInstalled=true;
+  }
+  if(marketInstalled&&path.startsWith('/api/codex/skills?'))return {ok:true,json:async()=>({
+   ok:true,capabilities:skillCapabilities,items:[{id:'acme/tools:demo-skill',directory:'demo-skill',source:'acme/tools',installed:true,enabled_codex:true,live_status:'present'}]
+  })};
+  return resourceBackend(path,options);
+ };
+ const marketSubmit=query=>{
+  element('#skill-market-query').value=query;
+  listeners.input({target:element('#skill-market-query')});
+  return listeners.submit({target:element('#skill-market-form'),preventDefault(){}});
+ };
+ await marketSubmit('a');
+ assert.equal(marketSearches.length,0);
+ const firstSearch=marketSubmit('first');
+ assert.match(element('#skill-market-status').textContent,/搜索中|正在搜索/);
+ await marketSubmit('demo & tool');
+ assert.equal(new URL(marketSearches.at(-1),'http://panel.test').searchParams.get('q'),'demo & tool');
+ pendingSearch();await firstSearch;
+ assert.match(element('#skill-market-results').innerHTML,/Demo &lt;skill&gt;/);
+ assert(!element('#skill-market-results').innerHTML.includes('Stale result'));
+ const installMarket=element('#install-market-demo');
+ installMarket.dataset={marketInstall:'demo-skill',marketSource:'acme/tools'};
+ installMarket.setAttribute('data-market-install','demo-skill');
+ const writesBeforeMarket=resourceWrites.length;
+ await fireClick(installMarket);
+ assert(element('#confirm-dialog').open);
+ assert.match(element('#confirm-description').textContent,/acme\/tools/);
+ assert.match(element('#confirm-description').textContent,/demo-skill/);
+ vm.runInContext('settleConfirm(false)',context);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(resourceWrites.length,writesBeforeMarket);
+ await fireClick(installMarket);
+ vm.runInContext('settleConfirm(true)',context);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(element('#skill-market-query').disabled,true,'pending installation retains its result context');
+ failInstall();await new Promise(resolve=>setImmediate(resolve));
+ assert.match(element('#skill-market-status').textContent,/仓库读取失败/);
+ assert.equal(element('#skill-market-query').disabled,false);
+ assert.match(element('#skill-market-results').innerHTML,/data-market-install="demo-skill"/);
+ rejectFirstInstall=false;
+ await fireClick(installMarket);
+ vm.runInContext('settleConfirm(true)',context);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(resourceWrites.at(-1),['/api/codex/skills/marketplace/install?app=codex',{source:'acme/tools',skillId:'demo-skill',name:marketRow.name}]);
+ assert.match(element('#skill-market-results').innerHTML,/已安装/);
+ assert(!element('#skill-market-results').innerHTML.includes('data-market-install'));
+ await marketSubmit('none');
+ assert.match(element('#skill-market-status').textContent,/没有找到|未找到/);
+ marketError=true;
+ await marketSubmit('flaky');
+ assert.match(element('#skill-market-status').textContent,/上游搜索暂不可用/);
+ assert.equal(element('#skill-market-query').value,'flaky');
+ assert(!element('#skill-market-results').innerHTML.includes('data-market-install'));
+ await fireClick(installMarket);
+ assert(!element('#confirm-dialog').open,'stale marketplace buttons cannot start installs');
+ context.fetch=resourceBackend;
+ skillCapabilities.install=false;
  caps.skills_management=false;
  await vm.runInContext("load()",context);
  assert(!element('#content').innerHTML.includes('data-skill-action')&&element('#create').hidden);

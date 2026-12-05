@@ -6,7 +6,7 @@ from pathlib import Path
 
 BUILD_SOURCES = (
     'app.py', 'runtime_info.py', 'panel_settings.py', 'model_catalog.py', 'models_json_manager.py',
-    'codex_diagnostics.py', 'codex_connection_validation.py', 'scripts/build_frontend.py',
+    'codex_diagnostics.py', 'codex_connection_validation.py', 'skill_marketplace.py', 'scripts/build_frontend.py',
     'ui/shell.html', 'static/app.css', 'static/app.js',
 )
 

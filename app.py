@@ -5,10 +5,12 @@ import json
 import os
 import re
 import select
+import shutil
 import sqlite3
 import stat
 import subprocess
 import threading
+import tempfile
 import uuid
 import tomllib
 import time
@@ -28,6 +30,7 @@ from panel_settings import Settings, normalize_origin
 from model_catalog import catalog_scope, read_catalog, write_catalog
 from codex_diagnostics import inspect_codex_config
 import codex_connection_validation as connection_validation
+import skill_marketplace as marketplace
 
 ROOT = Path(__file__).parent
 RUNTIME_INFO = load_runtime(ROOT)
@@ -892,12 +895,24 @@ def codex_skills():
         except HTTPException:
             available = set()
         roots = (None, panel_skills_dir()) if write_error else skill_directories(available)
-        return {'ok': True, 'write_error': write_error, 'capabilities': {a: a in available for a in SKILL_ACTIONS},
+        return {'ok': True, 'write_error': write_error,
+                'capabilities': {'marketplace': True, **{a: a in available for a in SKILL_ACTIONS}},
                 'items': installed_skills(roots)}
 
 
 class SkillRequest(BaseModel):
     spec: str = Field(default='', max_length=512)
+
+
+class MarketSkillRequest(BaseModel):
+    source: str = Field(max_length=150)
+    skillId: str = Field(max_length=128)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+@app.get('/api/codex/skills/marketplace')
+def search_skill_marketplace(q: str):
+    return {'ok': True, 'items': marketplace.search(q.strip())}
 
 
 def same_skill_entry(source, live):
@@ -987,6 +1002,91 @@ def check_skill_targets(action, spec, rows, current, roots):
             enabled = item['enabled_codex'] if agent_name == 'codex' else agent_name in item['other_apps']
             if not enabled or not managed_skill_target(source, root / directory):
                 raise HTTPException(409, f'{agent_name} 的同名目录含未托管或已修改的文件。请先核对并移走需保留的目录，再重试。')
+
+
+def market_install_roots(key):
+    check_resource_paths('skills')
+    available = skill_commands()
+    if not {'install', 'enable'} <= available:
+        raise HTTPException(400, '当前 cc-switch 不支持安装并启用市场技能')
+    roots = skill_directories(available)
+    rows = installed_skills(roots)
+    check_skill_targets('install', key, rows, None, roots)
+    if any(row['id'] == key for row in rows):
+        raise HTTPException(409, '该市场技能已有安装记录')
+    return roots
+
+
+@app.post('/api/codex/skills/marketplace/install')
+def install_market_skill(p: MarketSkillRequest):
+    if not marketplace.valid_identity(p.source, p.skillId):
+        raise HTTPException(400, '请选择有效的 GitHub 仓库和技能名称')
+    key = f'{p.source}:{p.skillId}'
+    with LOCK:
+        market_install_roots(key)
+    try:
+        with tempfile.TemporaryDirectory(prefix='ccswitch-market-') as temporary:
+            stage = Path(temporary)
+            metadata = marketplace.prepare(p.source, p.name or p.skillId, stage)
+            with LOCK:
+                roots = market_install_roots(key)
+                return apply_market_skill(key, p, stage, metadata, roots)
+    except OSError as error:
+        raise HTTPException(503, '无法暂存或写入技能文件，请检查磁盘空间与服务权限') from error
+
+
+def apply_market_skill(key, p, stage, metadata, roots):
+    branch, readme, description, digest = metadata
+    owner, repo = p.source.split('/')
+    source, live = (root / p.skillId for root in roots)
+    backup()
+    # Commit the complete, disabled installation before asking the CLI to project it.
+    # A service interruption during the CLI step leaves a normal, recoverable record.
+    source.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=source.parent, prefix='.market-') as staging:
+        prepared = Path(staging) / p.skillId
+        shutil.copytree(stage, prepared)
+        placed = False
+        try:
+            with database(write=True) as con:
+                con.execute('BEGIN IMMEDIATE')
+                if con.execute('SELECT 1 FROM skills WHERE id=? OR directory=?', (key, p.skillId)).fetchone():
+                    raise HTTPException(409, '已存在同名安装，请刷新列表')
+                if any(os.path.lexists(path) for path in (source, live)):
+                    raise HTTPException(409, '同名技能目录已存在，请刷新列表')
+                con.execute('''INSERT INTO skills (id,name,directory,description,repo_owner,repo_name,
+                               repo_branch,readme_url,content_hash,installed_at,enabled_codex)
+                               VALUES (?,?,?,?,?,?,?,?,?,?,0)''',
+                            (key,p.name or p.skillId,p.skillId,description,owner,repo,branch,readme,digest,int(time.time())))
+                inserted = dict(con.execute('SELECT * FROM skills WHERE id=?', (key,)).fetchone())
+                prepared.rename(source)
+                placed = True
+        except Exception:
+            if placed:
+                source.rename(prepared)
+            raise
+        try:
+            output = run_skill_command(['skills', 'enable', '--', key])
+            installed = next((i for i in installed_skills(roots) if i['id'] == key), None)
+            if not (installed and installed['source'] == p.source and installed['enabled_codex']
+                    and not installed['other_apps'] and skill_verified(installed, roots)):
+                raise HTTPException(409, {'stage':'file_sync','error':'安装记录或 Codex 文件未通过核验，请刷新列表'})
+        except Exception:
+            # Only roll back this install. Leave concurrently modified files and records for inspection.
+            with database(write=True) as con:
+                con.execute('BEGIN IMMEDIATE')
+                row = con.execute('SELECT * FROM skills WHERE id=?', (key,)).fetchone()
+                if (row and all(row[k] == v for k,v in inserted.items() if k != 'enabled_codex')
+                        and not source.is_symlink() and managed_skill_target(stage, source)
+                        and (not os.path.lexists(live) or managed_skill_target(source, live))):
+                    if live.is_symlink():
+                        live.unlink()
+                    elif live.exists():
+                        shutil.rmtree(live)
+                    source.rename(prepared)
+                    con.execute('DELETE FROM skills WHERE id=?', (key,))
+            raise
+    return {'ok': True, 'stage':'verified', 'message':'已安装并核对 Codex 技能文件', 'output':output}
 
 
 @app.post('/api/codex/skills/{action}')

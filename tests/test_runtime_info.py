@@ -36,7 +36,7 @@ def test_build_covers_backend_shell_and_frontend(tmp_path):
     runtime = runtime_module()
     copy_sources(tmp_path)
     build = runtime.source_build_id(tmp_path)
-    for name in ('app.py', 'models_json_manager.py', 'ui/shell.html', 'static/app.js'):
+    for name in ('app.py', 'models_json_manager.py', 'skill_marketplace.py', 'ui/shell.html', 'static/app.js'):
         target = tmp_path / name
         old = target.read_bytes()
         target.write_bytes(old + b'\n# changed\n')

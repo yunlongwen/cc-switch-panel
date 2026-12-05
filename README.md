@@ -15,6 +15,7 @@ A self-hosted web panel for managing cc-switch configuration. Codex has a dedica
 - Configuration diagnostics compare saved values with the server's Codex file. They do not inspect or claim to verify an already-running Codex session.
 - CLI-backed provider, resource and Agent workflows, constrained by the installed cc-switch CLI's actual capabilities.
 - Codex MCP editing with masked credentials, per-server synchronization and configuration-file readback. The Skills view distinguishes installation, Codex enablement and local file status, and uses the installed CLI's advertised operations. See the [tools inventory](docs/CODEX_TOOLS.md).
+- Search the skills.sh marketplace in the Codex Skills view, inspect the source repository and install a selected result.
 - Self-contained frontend build without external CSS or JavaScript CDN dependencies.
 - Zhipu (BigModel) Responses compatibility: success payloads carrying a null `error` field, slug-based `/models` catalogs, and upstream error bodies surfaced verbatim on failure.
 - Push a connection's synced model catalog into the Codex `/model` picker (`models.json`) with per-connection ownership tracking; deleting a connection removes its sole-owned entries while shared ones are kept.

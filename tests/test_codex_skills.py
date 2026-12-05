@@ -1,4 +1,7 @@
 import os
+import io
+import json
+import zipfile
 from pathlib import Path
 import shutil
 import sqlite3
@@ -210,3 +213,94 @@ def test_nondefault_shared_agent_skill_destinations(skills, tmp_path, monkeypatc
     monkeypatch.setenv(variable,str(base))
     targets = panel.shared_skill_destinations()
     assert targets[agent] == base / 'skills'
+
+
+def market_archive(entries):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w') as archive:
+        for name, content in entries:
+            archive.writestr('repo-main/' + name, content)
+    return stream.getvalue()
+
+
+def test_market_search_filters_sources_and_never_mutates(skills, monkeypatch):
+    client, path = skills
+    rows = [
+        {'source':'org/repo','skillId':'demo','name':'Demo','installs':42},
+        {'source':'open.example.com','skillId':'demo','name':'Demo','installs':1},
+        {'source':'../repo','skillId':'demo','name':'Demo','installs':1},
+    ]
+    def download(url, *args):
+        assert url == 'https://skills.sh/api/search?q=react+%26+ui&limit=30'
+        return json.dumps({'skills':rows}).encode()
+    monkeypatch.setattr(panel.marketplace, 'download', download)
+    response = client.get('/api/codex/skills/marketplace', params={'q':'react & ui'})
+    assert response.status_code == 200
+    assert response.json()['items'] == rows[:1]
+    assert not path.exists()
+
+
+def test_market_search_rejects_short_query_before_network(skills, monkeypatch):
+    client, _ = skills
+    monkeypatch.setattr(panel.marketplace, 'download', lambda *args: b'{"skills":[]}')
+    assert client.get('/api/codex/skills/marketplace', params={'q': ' x '}).status_code == 400
+
+
+@pytest.mark.skipif(not Path(panel.CC).is_file(), reason='cc-switch is unavailable')
+@pytest.mark.parametrize('fault', ['', 'collision', 'ambiguous', 'traversal', 'disabled', 'external_edit'])
+def test_market_install_with_native_cli(skills, tmp_path, monkeypatch, fault):
+    client, path = skills
+    assert panel.run_cc(['skills','list'])[0] == 0
+    with sqlite3.connect(path) as con:
+        repos = con.execute('SELECT * FROM skill_repos ORDER BY owner').fetchall()
+    key = 'org/repo:demo'
+    manifest = '---\nname: "demo:example"\ndescription: Try it\n---\n'
+    entries = [('skills/unrelated/SKILL.md', manifest), ('skills/unrelated/notes.txt','Read me'),
+               ('skills/demo/SKILL.md', '---\nname: impostor\n---\n')]
+    if fault == 'ambiguous':
+        entries.append(('other/SKILL.md',manifest))
+    if fault == 'traversal':
+        entries.append(('skills/unrelated/../foreign','malformed'))
+    if fault == 'disabled':
+        monkeypatch.setattr(panel, 'run_skill_command', lambda args: (_ for _ in ()).throw(panel.HTTPException(400,'enable failed')))
+    if fault == 'external_edit':
+        def edit_and_fail(args):
+            with sqlite3.connect(path) as con:
+                con.execute('UPDATE skills SET description=? WHERE id=?', ('User change', key))
+            raise panel.HTTPException(400, 'enable interrupted')
+        monkeypatch.setattr(panel, 'run_skill_command', edit_and_fail)
+    live = tmp_path / '.codex/skills/demo'
+    if fault == 'collision':
+        live.mkdir(parents=True)
+        (live / 'own').write_text('Keep')
+    def download(url, *args):
+        if url == 'https://api.github.com/repos/org/repo':
+            return b'{"default_branch":"stable"}'
+        assert url == 'https://codeload.github.com/org/repo/zip/refs/heads/stable'
+        return market_archive(entries)
+    monkeypatch.setattr(panel.marketplace, 'download', download)
+    route = '/api/codex/skills'
+    response = client.post(route+'/marketplace/install', json={'source':'org/repo','skillId':'demo','name':'demo:example'})
+    with sqlite3.connect(path) as con:
+        assert con.execute('SELECT * FROM skill_repos ORDER BY owner').fetchall() == repos
+        record = con.execute('SELECT id,repo_branch,readme_url,enabled_codex,enabled_claude FROM skills').fetchall()
+    if fault:
+        assert response.status_code >= 400, response.text
+        if fault == 'external_edit':
+            with sqlite3.connect(path) as con:
+                assert con.execute('SELECT description FROM skills WHERE id=?', (key,)).fetchone() == ('User change',)
+            assert (path.parent / 'skills/demo/SKILL.md').read_text() == manifest
+            return
+        assert not record
+        assert not (path.parent / 'skills/demo').exists()
+        if fault == 'collision':
+            assert (live / 'own').read_text() == 'Keep'
+        else:
+            assert not live.exists()
+        return
+    assert response.status_code == 200, response.text
+    assert response.json()['stage'] == 'verified'
+    assert record == [(key,'stable','https://github.com/org/repo/blob/stable/skills/unrelated/SKILL.md',1,0)]
+    assert (live/'notes.txt').read_text() == 'Read me'
+    assert client.post(route+'/uninstall',json={'spec':key}).status_code == 200
+    assert not live.exists()

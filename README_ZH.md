@@ -15,6 +15,7 @@
 - 配置诊断会比对已保存值与服务器上的 Codex 配置文件；不会检查也不宣称校验正在运行的 Codex 会话。
 - 供应商、资源与 Agent 工作流由 cc-switch CLI 支撑，能力以已安装 CLI 的实际功能为边界。
 - Codex 的 MCP 编辑器会遮盖凭据，按服务同步并核对配置文件。Skills 页面分别显示安装、Codex 启用和文件状态，按已安装 CLI 提供的能力开放操作。详见[工具清单](docs/CODEX_TOOLS.md)。
+- 在「工具与扩展 → Skills 技能」中搜索 skills.sh 公共市场，查看来源仓库，并直接选择结果安装到 Codex。
 - 前端自包含构建，不依赖任何外部 CSS / JavaScript CDN。
 - 智谱（BigModel）Responses 兼容：成功响应携带 `"error": null` 字段、`/models` 目录使用 `slug` 字段、失败时原样透传上游错误内容。
 - 可将连接"同步模型"得到的目录推入 Codex 的 `/model` 选择列表（`models.json`），并按连接记录归属；删除连接时自动清理其独占的条目，共享条目保留。

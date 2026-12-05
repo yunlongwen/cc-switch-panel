@@ -15,7 +15,7 @@ EXPORT_FILES = (
     'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', '.gitignore', '.env.example',
     'requirements.txt', 'requirements-dev.txt', 'Makefile', 'app.py', 'runtime_info.py',
     'panel_settings.py', 'model_catalog.py', 'codex_diagnostics.py',
-    'codex_connection_validation.py', 'runtime-build.json', 'index.html',
+    'codex_connection_validation.py', 'skill_marketplace.py', 'runtime-build.json', 'index.html',
     'scripts/build_frontend.py',
 )
 EXPORT_DIRS = ('ui', 'static', 'tests', 'docs', 'deploy', '.github')
