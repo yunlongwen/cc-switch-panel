@@ -25,6 +25,9 @@ const groups = {auth:'账号与授权',provider:'供应商高级功能',mcp:'MCP
 const pages = {models:['让模型配置，回归简单。','为 Codex 选择合适的模型与连接，专注下一次创造。','添加连接'],providers:['每一个好模型，都需要好连接。','集中管理服务地址与凭据，为不同任务准备合适的连接。','添加连接'],mcp:['扩展 Agent 的工具边界。','统一管理 MCP 服务，为不同 Agent 按需启用。','新增服务'],prompts:['把工作方式，交给提示词。','管理可复用的提示词，让 Agent 更懂你的工作习惯。','新增提示词'],skills:['给 Agent 多一点可能。','管理已安装技能，跨 Agent 复用你的工作能力。','安装技能'],workbench:['为进阶配置，保留空间。','通过本机 cc-switch 命令管理代理、备份、同步与集成。','']};
 let selected='codex', page='models', state=null, items=[], commandPath=[], commandInfo=null, editor=null, requestId=0;
 let modelProvider=null, codexDetail=null, dirty=false, baseline='', remoteModels=[], toastTimer, loginJob=null, loginTimer=null, confirmResolve=null;
+let skillCapabilities={},resourceFeedback=null,resourceBusy=false,resourceDraft=false,resourceListReady=false,resourceWriteError=null;
+const managedResource=()=>selected==='codex'&&['mcp','skills'].includes(page);
+const resourceSupported=()=>managedResource()&&runtimeCapability(page+'_management');
 function normalizeWorkspaceState(raw){
   const value={...raw,providers:Array.isArray(raw.providers)?raw.providers:[]};
   if(!Array.isArray(value.agents)){
@@ -152,7 +155,7 @@ async function action(button,fn){busy(button,true);try{await fn()}catch(e){toast
 function result(title,output){$('#result-title').textContent=title;$('#result-output').textContent=output||'操作完成';$('#result').showModal()}
 function ask(title,description,label='确认继续',danger=false){$('#confirm-title').textContent=title;$('#confirm-description').textContent=description;$('#confirm-accept').textContent=label;$('#confirm-accept').classList.toggle('danger-fill',danger);$('#confirm-dialog').showModal();return new Promise(resolve=>{confirmResolve=resolve})}
 function settleConfirm(value){$('#confirm-dialog').close();const resolve=confirmResolve;confirmResolve=null;if(resolve)resolve(value)}
-async function canLeave(){return !dirty||await ask('还有未保存的配置','离开后，本次模型设置的修改将不会保存。','放弃修改')}
+async function canLeave(){if(savingEditor)return false;if(resourceDraft)return await ask('放弃本次修改？','尚未提交的资源设置将被丢弃。','放弃修改');return !dirty||await ask('还有未保存的配置','离开后，本次模型设置的修改将不会保存。','放弃修改')}
 function selectedName(){return state?.agents.find(a=>a.id===selected)?.name||selected}
 function setNav(open){document.body.classList.toggle('nav-open',open);$('#nav-scrim').hidden=!open;$('#menu').setAttribute('aria-expanded',String(open))}
 function updateHeading(){
@@ -170,6 +173,9 @@ function renderAgents(){
 function loadingMarkup(){return '<div class="skeleton hero-skeleton"></div><div class="skeleton-grid"><div class="skeleton form-skeleton"></div><div class="skeleton form-skeleton"></div></div>'}
 async function load(options={}){
   const id=++requestId,target=selected;
+  resourceListReady=false;skillCapabilities={};resourceFeedback=options.resourceFeedback||null;resourceWriteError=null;
+  $('#create').disabled=false;
+  if(managedResource())$('#create').hidden=true;
   closeDiagnostics();if(options.preserveReceipt!==true)saveReceipt=null;renderSaveFeedback();
   codexDetail=null;modelFetchSequence++;activeModelFetch=null;modelFetchFeedback={provider:null,status:'idle'};
   backendReadOnly=false;backendMode='modern';runtimeState={status:'checking',info:null};
@@ -202,7 +208,19 @@ async function load(options={}){
     }else if(page==='models')renderAgentOverview();
     else if(page==='providers')renderProviders();
     else if(page==='workbench')await loadCommands(id);
-    else{
+    else if(managedResource()){
+      $('#create').hidden=true;
+      const supported=resourceSupported();
+      const r=await api((supported?'/api/codex/':'/api/resources/')+page);
+      if(!current())return;
+      if(r.ok!==true||!Array.isArray(r.items))throw new Error('资源列表响应无效，请重新读取。');
+      items=r.items;skillCapabilities=page==='skills'&&supported?r.capabilities||{}:{};
+      resourceWriteError=typeof r.write_error==='string'&&r.write_error||null;
+      resourceListReady=true;
+      $('#create').hidden=!supported||page==='skills'&&skillCapabilities.install!==true;
+      $('#create').disabled=Boolean(resourceWriteError);
+      renderCodexResources();
+    }else{
       const r=await api('/api/resources/'+page);if(!current())return;items=r.items;renderResources();
     }
     if(!current())return;
@@ -262,16 +280,119 @@ function renderProviders(){const cards=state.providers.map(p=>`<article class="c
 function renderAgentOverview(){$('#content').innerHTML=tabs('models')+`<section class="agent-welcome"><div class="agent-logo ${esc(selected)}">${logos[selected]}</div><span class="pill priority">基础连接已支持 · 专属体验逐步完善</span><h2>${esc(selectedName())}，也有自己的工作空间。</h2><p>当前版本优先完善 Codex 的模型配置。你现在可以管理 ${esc(selectedName())} 的服务连接，或通过高级配置使用已有的 cc-switch 功能。</p><div class="roadmap-steps"><div><span class="step-no">01</span><strong>服务连接管理</strong><p>已支持独立的新增、编辑和切换。</p></div><div><span class="step-no">02</span><strong>专属模型配置</strong><p>沿用统一布局，后续按 Agent 特性完善。</p></div><div><span class="step-no">03</span><strong>工具与扩展</strong><p>MCP、提示词、技能可从高级入口管理。</p></div></div><div class="inline-options"><button type="button" class="primary" data-page="providers">管理服务连接 ${icon('arrow')}</button><button type="button" data-agent="codex">返回 Codex 工作台</button></div></section>`}
 
 function resourceEnabled(r){return Boolean(r['enabled_'+selected.replaceAll('-','')])}
+const skillActions={enable:'为 Codex 启用',disable:'为 Codex 停用',sync:'同步 Codex 技能',install:'安装技能',discover:'发现技能',update:'更新共享安装',uninstall:'卸载共享安装'};
+function skillButton(action,id=''){
+  if(!resourceSupported()||skillCapabilities[action]!==true)return '';
+  return `<button type="button" data-skill-action="${action}" data-id="${esc(id)}"${action==='uninstall'?' class="danger"':''}${resourceWriteError&&action!=='discover'?' disabled':''}>${skillActions[action]}</button>`;
+}
+function renderCodexResources(){
+  const mcp=page==='mcp',supported=resourceSupported();
+  const fileStates=mcp?{matched:'服务器文件一致',mismatch:'服务器文件有差异'}:{present:'Codex 目录已找到技能',absent:'Codex 目录中没有此技能'};
+  const cards=items.map(r=>{
+    const fileState=supported?fileStates[mcp?r.sync_status:r.live_status]:null;
+    const enabled=Boolean(r.enabled_codex);
+    const description=r.description?`<p class="card-note">${esc(r.description)}</p>`:'';
+    const sourceStatus={absent:'共享安装目录缺失',unverified:'共享安装文件待核对'};
+    const source=mcp?'':`<div class="kv"><span>安装来源</span><code>${esc(r.source?(r.source+(r.branch?' · '+r.branch:'')):'本地或来源未知')}</code>${sourceStatus[r.source_status]?`<p class="card-note">${sourceStatus[r.source_status]}</p>`:''}</div>`;
+    let actions='';
+    if(supported){
+      const disabled=resourceWriteError?' disabled':'';
+      if(mcp)actions=`<button type="button" data-resource-edit="${esc(r.id)}"${disabled}>编辑</button>`+(r.sync_status==='matched'&&resourceFeedback?.retryId!==r.id?'':`<button type="button" data-mcp-sync="${esc(r.id)}"${disabled}>重试同步</button>`);
+      else actions=skillButton(enabled?'disable':'enable',r.id)+(r.source?skillButton('update',r.id):'')+skillButton('uninstall',r.id);
+    }
+    return `<article class="card" data-search="${esc([r.name,r.id,r.directory,r.description,r.source].join(' ').toLowerCase())}"><div class="card-top"><div class="provider-icon">${icon(mcp?'code':'layers')}</div><div><h3>${esc(r.name||r.directory||r.id)}</h3><div class="card-id">${esc(mcp?r.id:r.directory||r.id)}</div></div></div><div class="resource-states">${mcp?'':'<span class="pill">已安装</span>'}<span class="pill ${enabled?'priority':''}">Codex ${enabled?'已启用':'未启用'}</span></div>${description}${source}<p class="card-note">${esc(fileState||'文件状态待核对')}</p>${actions?`<div class="card-actions">${actions}</div>`:''}</article>`;
+  }).join('');
+  const notice=resourceFeedback?`<p class="notice" role="status">${esc(resourceFeedback.message||resourceFeedback)}</p>`:'';
+  const compat=resourceWriteError?`<p class="notice error" role="alert">${esc(resourceWriteError)}</p>`:supported?'':'<p class="notice">当前服务支持查看已保存的资源。更新并重启面板服务后可编辑并核对文件。</p>';
+  const buttons=mcp?'':skillButton('discover')+skillButton('sync');
+  const blank=`<div class="empty"><strong>${mcp?'还没有 MCP 服务':'还没有已安装技能'}</strong></div>`;
+  $('#content').innerHTML=toolbar(mcp?'已保存的 MCP 服务':'已安装技能',items.length)+notice+compat+(buttons?`<div class="resource-toolbar">${buttons}</div>`:'')+`<div class="cards">${cards||blank}</div>`;
+}
+function openCodexMcp(id){
+  if(resourceWriteError||!resourceListReady||!resourceSupported()||page!=='mcp')return;
+  const r=id?items.find(item=>item.id===id):{};
+  if(!r)return;
+  const markup=`<div class="form-row"><div>${field('id','服务 ID',r.id||'','text',id?'required readonly':'required')}</div><div>${field('name','名称',r.name||'','text','required')}</div></div>`+
+    field('description','描述',r.description||'')+area('config','服务配置 JSON',r.server_config?JSON.stringify(r.server_config,null,2):'',9)+
+    '<p class="form-hint">服务配置由各 Agent 共享。保留密钥占位符可沿用已保存的值。</p>'+
+    `<label class="resource-toggle"><input type="checkbox" name="enabled_codex" ${r.enabled_codex?'checked':''}> 为 Codex 启用</label>`;
+  openEditor(id?'编辑 MCP 服务':'新增 MCP 服务',markup,{kind:'codex-mcp',id});
+  $('#save').textContent='保存并同步';
+}
+function mcpFeedback(r,id){
+  if(r.ok!==true||r.saved!==true||typeof r.synced!=='boolean')throw new Error('服务返回的保存状态无效，请重新读取并核对配置。');
+  if(r.synced&&r.sync_status==='matched')return '已保存，已核对 Codex 配置文件。';
+  return {message:r.message||'已保存，文件尚未同步。可重试同步。',retryId:id};
+}
+async function closeResourceEditor(){
+  if(savingEditor)return;
+  if(resourceDraft&&!await ask('放弃本次修改？','尚未提交的资源设置将被丢弃。','放弃修改'))return;
+  resourceDraft=false;draftChanged();$('#editor').close();
+}
+async function saveCodexMcp(data){
+  if(resourceWriteError)throw new Error(resourceWriteError);
+  if(!resourceListReady||!resourceSupported()||page!=='mcp')throw new Error('当前服务不支持保存 MCP 配置。');
+  let config;
+  try{config=JSON.parse(data.config)}catch{throw new Error('服务配置需要有效的 JSON 对象。')}
+  if(!config||typeof config!=='object'||Array.isArray(config))throw new Error('服务配置需要有效的 JSON 对象。');
+  const payload={id:data.id,name:data.name,description:data.description,config,enabled_codex:data.enabled_codex==='on',create:!editor.id};
+  const response=await api('/api/codex/mcp',{method:'PUT',body:JSON.stringify(payload)});
+  const feedback=mcpFeedback(response,data.id);
+  resourceDraft=false;$('#editor').close();
+  await load({resourceFeedback:feedback});
+}
+async function retryMcp(id){
+  if(resourceWriteError||resourceBusy||!resourceListReady||!resourceSupported()||page!=='mcp'||!items.some(r=>r.id===id))return;
+  const current=requestId;resourceBusy=true;
+  try{
+    const response=await post('/api/codex/mcp/sync',{id});
+    if(requestId===current)await load({resourceFeedback:mcpFeedback(response,id)});
+  }finally{resourceBusy=false}
+}
+function skillEditor(action){
+  if(resourceWriteError&&action!=='discover')return;
+  if(!resourceSupported()||page!=='skills'||skillCapabilities[action]!==true)return;
+  const install=action==='install';
+  const input=install?field('spec','技能来源','','text','required placeholder="owner/repo:directory" autocomplete="off"'):field('spec','搜索已配置仓库（可选）');
+  openEditor(skillActions[action],input+(install?'<p class="form-hint">技能将安装到服务器的共享技能库，并按 Codex 安装命令启用。</p>':''),{kind:'codex-skill',action});
+  $('#save').textContent=install?'确认安装':'搜索';
+}
+async function runSkill(action,payload={},fromEditor=false){
+  if(resourceWriteError&&action!=='discover')throw new Error(resourceWriteError);
+  if(resourceBusy||!resourceListReady||!resourceSupported()||page!=='skills'||skillCapabilities[action]!==true)return;
+  const item=items.find(r=>r.id===payload.spec);
+  const current=requestId;
+  if(['enable','disable','update','uninstall'].includes(action)&&!item)return;
+  if(['update','uninstall'].includes(action)){
+    const scope=[...(item.enabled_codex?['Codex']:[]),...(item.other_apps||[])].join('、')||'无已启用的 Agent';
+    const details=`${item.name} · ${item.source||'本地或来源未知'}\n${action==='uninstall'?'将移除服务器上的共享安装':'将更新服务器上的共享安装'}。涉及的工作空间：${scope}。`;
+    if(!await ask(skillActions[action]+'？',details,skillActions[action],action==='uninstall'))return;
+  }
+  if(current!==requestId)return;
+  resourceBusy=true;
+  try{
+    const r=await post('/api/codex/skills/'+action,payload);
+    if(current!==requestId)return;
+    if(r.ok!==true||!['verified','completed'].includes(r.stage))throw new Error('无法确认命令结果，请重新读取技能状态。');
+    if(fromEditor){resourceDraft=false;$('#editor').close()}
+    if(action==='discover')result('发现技能',r.output||'未发现匹配的技能。');
+    else await load({resourceFeedback:r.message||(r.stage==='verified'?'已核对技能状态。':'命令已完成，请核对技能状态。')});
+  }catch(error){
+    if(current!==requestId)return;
+    if(fromEditor)throw error;
+    await load({resourceFeedback:error.message});
+  }finally{resourceBusy=false}
+}
 function renderResources(){const isMcp=page==='mcp',isPrompt=page==='prompts';$('#content').innerHTML=toolbar(isMcp?'共享 MCP 服务':isPrompt?'当前 Agent 的提示词':'已安装技能',items.length)+`<div class="cards">${items.map(r=>`<article class="card" data-search="${esc([r.name,r.id,r.description].join(' ').toLowerCase())}"><div class="card-top"><div class="provider-icon">${isMcp?'⌘':isPrompt?'▤':'✧'}</div><div><h3>${esc(r.name)}</h3><div class="card-id">${esc(r.id)}</div></div>${(isPrompt?r.enabled:resourceEnabled(r))?'<span class="badge">已启用</span>':''}</div><div class="resource-content">${esc(r.description||r.content?.slice(0,220)||(isMcp?JSON.stringify(r.server_config,null,2):r.directory)||'暂无描述')}</div><div class="card-actions">${page!=='skills'?`<button data-resource-edit="${esc(r.id)}">编辑</button>`:''}<button data-resource-action="${isPrompt?(r.enabled?'deactivate':'activate'):(resourceEnabled(r)?'disable':'enable')}" data-id="${esc(r.id)}">${(isPrompt?r.enabled:resourceEnabled(r))?'停用':'启用'}</button>${isPrompt||isMcp?`<button data-resource-action="delete" data-id="${esc(r.id)}" class="danger">删除</button>`:`<button data-resource-action="info" data-id="${esc(r.id)}">详情</button>`}</div></article>`).join('')||empty('这里还没有配置','添加配置，让你的 Agent 工作得更顺手。')}</div><div class="hint">ⓘ ${isMcp?'MCP 为跨 Agent 共享资源，在编辑器中选择需要启用的 Agent。':isPrompt?'激活提示词会写入当前 Agent 的提示词文件。':'技能仓库、发现、安装与更新均可在 Skills 工作台中管理。'} <button data-open-group="${esc(page)}" style="border:0;background:none;color:var(--accent);padding:0;font-size:11px">更多功能 ↗</button></div>`}
 function field(name,label,value='',type='text',extra=''){return `<label for="f-${esc(name)}">${esc(label)}</label><input id="f-${esc(name)}" name="${esc(name)}" type="${type}" value="${esc(value)}" ${extra}>`}
 function area(name,label,value,rows=10){return `<label for="f-${esc(name)}">${esc(label)}</label><textarea id="f-${esc(name)}" name="${esc(name)}" rows="${rows}" spellcheck="false">${esc(value)}</textarea>`}
-function openEditor(title,html,meta){editor={...meta,app:selected};$('#editor-title').textContent=title;$('#editor-fields').innerHTML=html;$('#editor-error').hidden=true;$('#save').textContent=editor.quickAdd?'检测并添加':'保存连接';$('#editor').showModal()}
+function openEditor(title,html,meta){resourceDraft=false;editor={...meta,app:selected};$('#editor-title').textContent=title;$('#editor-fields').innerHTML=html;$('#editor-error').hidden=true;$('#save').textContent=editor.quickAdd?'检测并添加':'保存连接';$('#editor').showModal()}
 async function providerEditor(id){const target=selected;let p=id?await api('/api/providers/'+encodeURIComponent(id)):{name:'',notes:'',website_url:'',config:{}};if(target!==selected)return;const quickAdd=!id&&selected==='codex'&&runtimeCapability('connection_validation');editorReceipt=null;editorModels=[];editorValidationSeq++;const quick=quickAdd?`<div class="form-row"><div>${field('base_url','API 基础地址','','url','placeholder="https://api.example.com/v1"')}</div><div>${field('api_key','API Key','','password','autocomplete="new-password"')}</div></div><div class="form-row"><div>${field('model','模型 ID','','text','required list="codex-draft-models" autocomplete="off"')}<datalist id="codex-draft-models"></datalist></div><div><label for="f-wire_api">API 协议</label><select name="wire_api" id="f-wire_api"><option value="responses">Responses</option><option value="chat">Chat Completions</option><option value="anthropic">Anthropic Messages</option></select></div></div><div class="draft-actions"><button type="button" id="fetch-draft-models">获取模型</button><span>模型请求检测会调用所选模型 API 一次。</span></div><div id="draft-status" class="notice" role="status" hidden></div>`:'';const legacyHint=!id&&selected==='codex'&&!quickAdd?'当前服务未提供新增前连接检测；更新并重启面板后可使用 Codex 模型获取与检测。':'';openEditor(id?'编辑供应商':'新增供应商',field('name','显示名称',p.name,'text','required')+(id?'':quick||`<div class="form-row"><div>${field('base_url','API 地址','','url','placeholder="https://api.example.com/v1"')}</div><div>${field('api_key','API Key','','password','autocomplete="new-password"')}</div></div><div class="form-row"><div>${field('model','默认模型')}</div><div><label for="f-wire_api">API 格式</label><select name="wire_api" id="f-wire_api"><option value="">Agent 默认格式</option>${(selected==='codex'?['responses','chat','anthropic']:selected==='claude'?['anthropic','openai_chat','openai_responses','gemini_native']:[]).map(v=>`<option>${v}</option>`).join('')}</select></div></div>` )+'<details class="advanced-config"><summary>高级配置 · 原生 JSON</summary>'+area('config',id?'完整配置 JSON（密钥占位符保持原值）':'高级配置 JSON（填写后优先使用，支持所有 Agent）',id?JSON.stringify(p.config,null,2):'',id?14:5)+'</details>'+`<p class="form-hint">${id?'保留 •••••••• 可保留原密钥。编辑前自动备份数据库；当前供应商保存后会尝试刷新生效配置。':quickAdd?'获取模型失败时仍可手动填写模型 ID。添加前检测只说明本次所选模型请求通过。':legacyHint||'Claude / Codex / Gemini 可使用上方快捷字段；其他 Agent 请填写 cc-switch 原生 settings_config JSON。'}</p>`+field('website_url','网站',p.website_url||'','url')+field('notes','备注',p.notes||''),{kind:'provider',id,quickAdd})}
 function draftValues(){const form=$('#editor-form'),data=Object.fromEntries(new FormData(form));return {name:data.name||'',base_url:data.base_url||'',api_key:data.api_key||'',wire_api:data.wire_api||'responses',model:data.model||'',website_url:data.website_url||'',notes:data.notes||''}}
 function draftChanged(){editorReceipt=null;editorValidationSeq++;const status=$('#draft-status');if(status){status.hidden=true;status.textContent=''}}
 async function fetchDraftModels(){const seq=++editorValidationSeq,values=draftValues(),status=$('#draft-status');editorReceipt=null;status.hidden=false;status.textContent='正在获取模型目录…';try{const result=await api('/api/codex/connections/models',{method:'POST',body:JSON.stringify(values)});if(seq!==editorValidationSeq||!$('#editor').open||editor.app!==selected)return;editorModels=result.models||[];$('#codex-draft-models').innerHTML=editorModels.map(model=>`<option value="${esc(model)}"></option>`).join('');status.textContent=editorModels.length?`获取到 ${editorModels.length} 个模型；也可以手动输入模型 ID。`:'服务未返回模型目录，请手动填写模型 ID。'}catch(error){if(seq!==editorValidationSeq||!$('#editor').open)return;editorModels=[];status.textContent='获取模型失败，请检查地址与凭据，或手动填写模型 ID。'}}
 async function validateDraft(values){const seq=editorValidationSeq;const result=await api('/api/codex/connections/validate',{method:'POST',body:JSON.stringify({...values,models:editorModels})});if(seq!==editorValidationSeq||JSON.stringify(values)!==JSON.stringify(draftValues()))throw new Error('连接字段已变化，请重新检测');editorReceipt=result.receipt;return result}
-function resourceEditor(id){const r=items.find(x=>x.id===id)||{};const mcp=page==='mcp';openEditor(id?'编辑'+(mcp?' MCP 服务':'提示词'):'新增'+(mcp?' MCP 服务':'提示词'),`<div class="form-row"><div>${field('id','唯一标识',r.id||'','text',`required ${id?'readonly':''} pattern="[a-zA-Z0-9_.:/-]+"`)}</div><div>${field('name','名称',r.name||'','text','required')}</div></div>`+field('description','描述',r.description||'')+(mcp?area('config','MCP 服务配置 JSON',JSON.stringify(r.server_config||{command:'npx',args:['-y','@modelcontextprotocol/server-filesystem','/path/to/workspace']},null,2))+`<label>为以下 Agent 启用</label><div class="checks">${state.agents.filter(a=>a.id!=='open-claw').map(a=>`<label><input type="checkbox" name="apps" value="${esc(a.id)}" ${r['enabled_'+a.id.replaceAll('-','')]?'checked':''}>${esc(a.name)}</label>`).join('')}</div><p class="form-hint">OpenClaw 的原生 MCP 配置请使用配置工作台。密钥占位符保持原值。</p>`:area('content','提示词内容',r.content||'',15)),{kind:page,id})}
+function resourceEditor(id){if(managedResource()){if(page==='mcp')openCodexMcp(id);return}const r=items.find(x=>x.id===id)||{};const mcp=page==='mcp';openEditor(id?'编辑'+(mcp?' MCP 服务':'提示词'):'新增'+(mcp?' MCP 服务':'提示词'),`<div class="form-row"><div>${field('id','唯一标识',r.id||'','text',`required ${id?'readonly':''} pattern="[a-zA-Z0-9_.:/-]+"`)}</div><div>${field('name','名称',r.name||'','text','required')}</div></div>`+field('description','描述',r.description||'')+(mcp?area('config','MCP 服务配置 JSON',JSON.stringify(r.server_config||{command:'npx',args:['-y','@modelcontextprotocol/server-filesystem','/path/to/workspace']},null,2))+`<label>为以下 Agent 启用</label><div class="checks">${state.agents.filter(a=>a.id!=='open-claw').map(a=>`<label><input type="checkbox" name="apps" value="${esc(a.id)}" ${r['enabled_'+a.id.replaceAll('-','')]?'checked':''}>${esc(a.name)}</label>`).join('')}</div><p class="form-hint">OpenClaw 的原生 MCP 配置请使用配置工作台。密钥占位符保持原值。</p>`:area('content','提示词内容',r.content||'',15)),{kind:page,id})}
 async function loadCommands(id=requestId){const path=commandPath.join('/');const info=await api('/api/commands'+(path?'?path='+encodeURIComponent(path):''));if(id!==requestId||path!==commandPath.join('/'))return;commandInfo=info;renderCommands()}
 function renderCommands(){const info=commandInfo;$('#content').innerHTML=`<div class="workbench"><div class="group-tabs">${Object.entries(groups).map(([key,label])=>`<button data-open-group="${key}" class="${commandPath[0]===key?'selected':''}">${label}</button>`).join('')}</div><div class="command-breadcrumb"><button data-depth="0">全部功能</button>${commandPath.map((s,i)=>`<span>›</span><button data-depth="${i+1}">${esc(s)}</button>`).join('')}</div>${info.commands?.length?`<div class="command-grid">${info.commands.map(c=>`<button class="command-card" data-command="${esc(c.name)}"><b>${esc(c.name)} ↗</b><span>${esc(c.description||groups[c.name]||'')}</span></button>`).join('')}</div>`:renderCommandForm(info)}${info.help?`<details class="help-details"><summary>查看 CLI 原生帮助 · 参数说明与取值范围</summary><pre>${esc(info.help)}</pre></details>`:''}</div><div class="hint">ⓘ 工作台基于已安装 CLI 的 --help 生成，按需展开。需要终端输入的登录或交互命令不会在后台执行。</div>`}
 function renderCommandForm(info){if(commandPath.join('/')==='auth/login')return selected==='codex'?`<div class="notice">使用 cc-switch 原生设备授权连接 ChatGPT 账号，授权过程会在本页显示进度。</div>${field('account_id','重新授权账号 ID（可选，留空则添加账号）')}<button id="start-login" class="primary" style="margin-top:18px">连接 ChatGPT 账号 ↗</button>`:'<div class="notice">请先切换到 Codex Agent，再进行 ChatGPT 设备授权。</div>';if(info.interactive)return `<div class="notice">此命令需要交互终端。供应商、MCP 和提示词的新增 / 编辑请使用侧栏可视化页面；OAuth 登录或长期运行命令需在服务器终端操作。</div>`;return `<form id="command-form" class="command-form"><p class="form-hint">当前 Agent：${esc(state.agents.find(a=>a.id===selected)?.name)} · 参数取值请参阅下方原生帮助</p>${info.fields.map((f,i)=>f.value?`<label for="cmd-${i}">${esc(f.name)} ${f.required?'*':''}</label>${/snippet|json|config|content/i.test(f.name)?`<textarea id="cmd-${i}" data-field="${esc(f.name)}" ${f.required?'required':''} rows="5"></textarea>`:`<input id="cmd-${i}" data-field="${esc(f.name)}" placeholder="${esc(f.placeholder||f.description)}" ${f.required?'required':''} ${/key|token|password|secret/i.test(f.name)?'type="password" autocomplete="new-password"':''}>`}<p class="form-hint">${esc(f.description)}</p>`:`<label><input type="checkbox" data-field="${esc(f.name)}"> ${esc(f.name)} <span class="muted">${esc(f.description)}</span></label>`).join('')}<button class="primary" type="submit">执行 ${esc(commandPath.at(-1))} ↗</button></form>`}
@@ -527,7 +648,7 @@ document.addEventListener('click',event=>{const b=event.target.closest('button')
   else if(b.id==='nav-scrim')setNav(false);
   else if(b.id==='theme-toggle')applyTheme(document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark');
   else if(b.id==='refresh'||b.hasAttribute('data-reload-runtime')){if(savingModel||!await canLeave())return;dirty=false;await load()}
-  else if(b.id==='create'||b.hasAttribute('data-create')){if(dirty){if(!await canLeave())return;dirty=false;await load()}if(page==='providers'||page==='models')await providerEditor();else if(page==='skills')await navigate('workbench','skills');else resourceEditor()}
+  else if(b.id==='create'||b.hasAttribute('data-create')){if(dirty){if(!await canLeave())return;dirty=false;await load()}if(page==='providers'||page==='models')await providerEditor();else if(managedResource()&&page==='skills')skillEditor('install');else if(page==='skills')await navigate('workbench','skills');else resourceEditor()}
   else if(b.hasAttribute('data-configure')){if(!await canLeave())return;dirty=false;modelProvider=b.dataset.configure;page='models';await load()}
   else if(b.hasAttribute('data-edit')||b.hasAttribute('data-provider-settings')){if(dirty){if(!await canLeave())return;dirty=false;await load()}await providerEditor(b.dataset.edit||b.dataset.providerSettings)}
   else if(b.id==='fetch-models')await fetchModelList();
@@ -540,16 +661,22 @@ document.addEventListener('click',event=>{const b=event.target.closest('button')
   else if(b.dataset.pushModels){b.disabled=true;try{const r=await api('/api/codex/providers/'+encodeURIComponent(b.dataset.pushModels)+'/push-models',{method:'POST'});toast(r.message||'已并入 /model')}catch(e){toast(e.message,true)}b.disabled=false}
 else if(b.dataset.delete){if(!await ask('删除此服务连接？','此操作会删除保存的供应商配置。当前生效连接通常需要先切换后才能删除。','删除连接',true))return;const r=await api('/api/providers/'+encodeURIComponent(b.dataset.delete),{method:'DELETE'});toast(r.message||'连接已删除');await load()}
   else if(b.hasAttribute('data-resource-edit'))resourceEditor(b.dataset.resourceEdit);
+  else if(b.hasAttribute('data-mcp-sync'))await retryMcp(b.dataset.mcpSync);
+  else if(b.dataset.skillAction){
+    const action=b.dataset.skillAction;
+    if(action==='discover'||action==='install')skillEditor(action);
+    else await runSkill(action,b.dataset.id?{spec:b.dataset.id}:{});
+  }
   else if(b.dataset.resourceAction){const act=b.dataset.resourceAction;if(act!=='info'&&!await ask('应用资源设置？',`对 ${selectedName()} 执行 ${act}，将更新服务器配置。`,'确认执行',act==='delete'))return;const path=[page,act];const info=await api('/api/commands?path='+encodeURIComponent(path.join('/')));const positional=info.fields.find(f=>f.positional);const r=await post('/api/commands',{path,values:positional?{[positional.name]:b.dataset.id}:{},confirmed:true});if(act==='info')result('技能详情',r.output);else{toast('操作完成');await load()}}
   else if(b.dataset.command){commandPath.push(b.dataset.command);await loadCommands();updateHeading()}
   else if(b.hasAttribute('data-depth')){commandPath=commandPath.slice(0,Number(b.dataset.depth));await loadCommands();updateHeading()}
-  else if(b.hasAttribute('data-close')){draftChanged();$('#editor').close()}
+  else if(b.hasAttribute('data-close'))await closeResourceEditor()
   else if(b.hasAttribute('data-close-result'))$('#result').close();
   else if(b.id==='start-login'){if(!await ask('连接 ChatGPT 账号？','将使用设备授权，在此服务器上连接 Codex 账号。','开始授权'))return;await beginLogin()}
   else if(b.id==='cancel-login'){await post('/api/jobs/'+loginJob+'/cancel');clearTimeout(loginTimer);$('#login-dialog').close();loginJob=null}
   else if(b.id==='close-login'){$('#login-dialog').close();loginJob=null;await load()}
 })});
-document.addEventListener('input',event=>{if(event.target.closest?.('#editor-form')&&editor?.quickAdd&&['f-base_url','f-api_key','f-model'].includes(event.target.id))draftChanged();if(event.target.id==='model-search'){libraryQuery=event.target.value;renderCatalog()}if(event.target.id==='command-search-input'){searchCursor=0;renderWorkspaceSearch()}if(event.target.id==='search'){const value=event.target.value.toLowerCase();document.querySelectorAll('[data-search]').forEach(el=>el.hidden=!el.dataset.search.includes(value))}if(event.target.closest?.('#model-form'))syncDraft()});
+document.addEventListener('input',event=>{if(editor?.kind.startsWith('codex-')&&event.target.closest?.('#editor-form'))resourceDraft=true;if(event.target.closest?.('#editor-form')&&editor?.quickAdd&&['f-base_url','f-api_key','f-model'].includes(event.target.id))draftChanged();if(event.target.id==='model-search'){libraryQuery=event.target.value;renderCatalog()}if(event.target.id==='command-search-input'){searchCursor=0;renderWorkspaceSearch()}if(event.target.id==='search'){const value=event.target.value.toLowerCase();document.querySelectorAll('[data-search]').forEach(el=>el.hidden=!el.dataset.search.includes(value))}if(event.target.closest?.('#model-form'))syncDraft()});
 document.addEventListener('change',async event=>{if(event.target.closest?.('#editor-form')&&editor?.quickAdd&&event.target.id==='f-wire_api')draftChanged();if(event.target.id==='model-provider'){const next=event.target.value;event.target.value=modelProvider;if(savingModel||!await canLeave())return;dirty=false;modelProvider=next;await load()}else if(event.target.closest?.('#model-form'))syncDraft()});
 document.addEventListener('submit',async event=>{
   if(event.target.id==='model-form'){await saveModel(event);return}
@@ -558,18 +685,18 @@ document.addEventListener('submit',async event=>{
   if(!await ask('执行高级配置命令？',`${selectedName()} · cc-switch ${commandPath.join(' ')}\n此操作直接作用于服务器。`,'确认执行'))return;
   await action(event.target.querySelector('button[type=submit]'),async()=>{const r=await post('/api/commands',{path:[...commandPath],values,confirmed:true});result('执行结果',r.output)});
 });
-$('#editor-form').addEventListener('submit',async event=>{event.preventDefault();if(savingEditor)return;savingEditor=true;const button=$('#save'),formElement=event.target,fields=$('#editor-fields'),closeButtons=document.querySelectorAll('#editor [data-close]');busy(button,true);fields.inert=true;closeButtons.forEach(control=>control.disabled=true);formElement.setAttribute('aria-busy','true');$('#editor-error').hidden=true;try{if(editor.app!==selected)throw new Error('Agent 已变化，请重新打开编辑器');const form=new FormData(event.target);const data=Object.fromEntries(form);if(editor.kind==='provider'&&editor.quickAdd&&!(data.config||'').trim()){const values=draftValues();if(!editorReceipt)await validateDraft(values);const response=await api('/api/codex/connections',{method:'POST',body:JSON.stringify({...values,models:editorModels,receipt:editorReceipt})});editorReceipt=null;$('#editor').close();dirty=false;toast(response.message||'已添加，模型请求检测通过');await load();return}if(editor.kind==='provider'){data.config=data.config.trim()?JSON.parse(data.config):null;if(data.config!==null&&(typeof data.config!=='object'||Array.isArray(data.config)))throw new Error('配置必须是 JSON 对象');await api('/api/providers'+(editor.id?'/'+encodeURIComponent(editor.id):''),{method:editor.id?'PUT':'POST',body:JSON.stringify(data)})}else{data.apps=form.getAll('apps');data.config=editor.kind==='mcp'?JSON.parse(data.config):{};await api('/api/resources/'+editor.kind,{method:'PUT',body:JSON.stringify(data)})}draftChanged();$('#editor').close();dirty=false;toast('连接或资源配置已保存');await load()}catch(e){$('#editor-error').textContent=e.message;$('#editor-error').hidden=false;$('#editor-error').focus()}finally{savingEditor=false;fields.inert=false;closeButtons.forEach(control=>control.disabled=false);formElement.removeAttribute('aria-busy');busy(button,false)}});
-$('#editor').addEventListener('close',()=>{editorReceipt=null;editorValidationSeq++});
-$('#editor').addEventListener('cancel',event=>{if(savingEditor)event.preventDefault()});
+$('#editor-form').addEventListener('submit',async event=>{event.preventDefault();if(savingEditor)return;savingEditor=true;const button=$('#save'),formElement=event.target,fields=$('#editor-fields'),closeButtons=document.querySelectorAll('#editor [data-close]');busy(button,true);fields.inert=true;closeButtons.forEach(control=>control.disabled=true);formElement.setAttribute('aria-busy','true');$('#editor-error').hidden=true;try{if(editor.app!==selected)throw new Error('Agent 已变化，请重新打开编辑器');const form=new FormData(event.target);const data=Object.fromEntries(form);if(editor.kind==='codex-mcp'){await saveCodexMcp(data);return}if(editor.kind==='codex-skill'){await runSkill(editor.action,data,true);return}if(editor.kind==='provider'&&editor.quickAdd&&!(data.config||'').trim()){const values=draftValues();if(!editorReceipt)await validateDraft(values);const response=await api('/api/codex/connections',{method:'POST',body:JSON.stringify({...values,models:editorModels,receipt:editorReceipt})});editorReceipt=null;$('#editor').close();dirty=false;toast(response.message||'已添加，模型请求检测通过');await load();return}if(editor.kind==='provider'){data.config=data.config.trim()?JSON.parse(data.config):null;if(data.config!==null&&(typeof data.config!=='object'||Array.isArray(data.config)))throw new Error('配置必须是 JSON 对象');await api('/api/providers'+(editor.id?'/'+encodeURIComponent(editor.id):''),{method:editor.id?'PUT':'POST',body:JSON.stringify(data)})}else{data.apps=form.getAll('apps');data.config=editor.kind==='mcp'?JSON.parse(data.config):{};await api('/api/resources/'+editor.kind,{method:'PUT',body:JSON.stringify(data)})}draftChanged();$('#editor').close();dirty=false;toast('连接或资源配置已保存');await load()}catch(e){$('#editor-error').textContent=e.message;$('#editor-error').hidden=false;$('#editor-error').focus()}finally{savingEditor=false;fields.inert=false;closeButtons.forEach(control=>control.disabled=false);formElement.removeAttribute('aria-busy');busy(button,false)}});
+$('#editor').addEventListener('close',()=>{resourceDraft=false;if(editor?.kind.startsWith('codex-'))$('#editor-fields').innerHTML='';editorReceipt=null;editorValidationSeq++});
+$('#editor').addEventListener('cancel',event=>{if(savingEditor||resourceDraft){event.preventDefault();if(!savingEditor)closeResourceEditor()}});
 $('#confirm-dialog').addEventListener('cancel',event=>{event.preventDefault();settleConfirm(false)});
 $('#login-dialog').addEventListener('cancel',event=>{if(loginJob&&!$('#cancel-login').hidden)event.preventDefault()});
-for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',event=>{if(event.target!==dialog||['confirm-dialog','model-drawer','diagnostics-dialog'].includes(dialog.id)||dialog.id==='editor'&&savingEditor)return;if(dialog.id==='login-dialog'&&loginJob&&!$('#cancel-login').hidden)return;const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close()});
+for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',event=>{if(event.target!==dialog||['confirm-dialog','model-drawer','diagnostics-dialog'].includes(dialog.id)||dialog.id==='editor'&&savingEditor)return;if(dialog.id==='login-dialog'&&loginJob&&!$('#cancel-login').hidden)return;const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom){if(dialog.id==='editor')closeResourceEditor();else dialog.close()}});
 $('#diagnostics-dialog').addEventListener('cancel',event=>{event.preventDefault();closeDiagnostics()});
 $('#model-drawer').addEventListener('cancel',handleDrawerCancel);
 $('#model-drawer').addEventListener('click',event=>{const drawer=$('#model-drawer');if(event.target!==drawer)return;const box=drawer.getBoundingClientRect();if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)closeModelDrawer()});
 document.addEventListener('invalid',event=>{const panel=event.target.closest?.('[data-drawer-panel]');if(panel){switchDrawerTab(panel.dataset.drawerPanel);setTimeout(()=>event.target.focus(),0)}},true);
 document.addEventListener('keydown',event=>{if(!$('#model-drawer').open)return;const current=event.target.closest?.('[data-drawer-tab]');if(!current)return;const tabs=Array.from(document.querySelectorAll('[data-drawer-tab]'));const index=tabs.indexOf(current);if(index<0)return;let next=index;if(event.key==='ArrowRight')next=(index+1)%tabs.length;else if(event.key==='ArrowLeft')next=(index+tabs.length-1)%tabs.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=tabs.length-1;else return;event.preventDefault();switchDrawerTab(tabs[next].dataset.drawerTab);tabs[next].focus()});
-window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue=''}});
+window.addEventListener('beforeunload',event=>{if(dirty||resourceDraft){event.preventDefault();event.returnValue=''}});
 
 function openWorkspaceSearch(){if($('#model-drawer').open||$('#editor').open)return;$('#command-search-input').value='';searchCursor=0;$('#search-dialog').showModal();renderWorkspaceSearch();$('#command-search-input').focus()}
 function renderWorkspaceSearch(){

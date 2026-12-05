@@ -2,7 +2,7 @@
 
 English | [简体中文](README_ZH.md)
 
-A self-hosted web panel for managing cc-switch configuration. Codex has a dedicated model workspace backed by the existing configuration database. The next milestone focuses on tools, MCP servers and Skills. Other Agents retain their CLI-backed workflows.
+A self-hosted web panel for managing cc-switch configuration. Codex has a dedicated model workspace, MCP editor and Skills manager backed by the existing configuration database. Other Agents retain their CLI-backed workflows.
 
 > **License:** MIT — see [LICENSE](LICENSE). Built on top of [CC Switch](https://github.com/farion1231/cc-switch) (MIT); third-party components keep their own licenses, see [third-party notices](THIRD_PARTY_NOTICES.md).
 
@@ -14,6 +14,7 @@ A self-hosted web panel for managing cc-switch configuration. Codex has a dedica
 - New Codex connections can fetch real model IDs and validate one selected model before saving when the backend advertises those capabilities.
 - Configuration diagnostics compare saved values with the server's Codex file. They do not inspect or claim to verify an already-running Codex session.
 - CLI-backed provider, resource and Agent workflows, constrained by the installed cc-switch CLI's actual capabilities.
+- Codex MCP editing with masked credentials, per-server synchronization and configuration-file readback. The Skills view distinguishes installation, Codex enablement and local file status, and uses the installed CLI's advertised operations. See the [tools inventory](docs/CODEX_TOOLS.md).
 - Self-contained frontend build without external CSS or JavaScript CDN dependencies.
 - Zhipu (BigModel) Responses compatibility: success payloads carrying a null `error` field, slug-based `/models` catalogs, and upstream error bodies surfaced verbatim on failure.
 - Push a connection's synced model catalog into the Codex `/model` picker (`models.json`) with per-connection ownership tracking; deleting a connection removes its sole-owned entries while shared ones are kept.

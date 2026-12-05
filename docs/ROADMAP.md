@@ -1,6 +1,6 @@
 # Roadmap
 
-Codex is the current Agent workspace. The next development milestone focuses on tools, MCP servers and Skills used with Codex. Dedicated workspaces for additional Agents are deferred.
+Codex is the current Agent workspace. Its resource pages cover tools, MCP servers and Skills. Dedicated workspaces for additional Agents are deferred.
 
 ## Current foundation
 
@@ -9,11 +9,13 @@ Codex is the current Agent workspace. The next development milestone focuses on 
 - MIT-licensed source distribution with portable paths, read-only diagnostics and an extracted-archive CI check.
 - Codex model picker integration with cleanup for unchanged, panel-created entries after the final owning connection is deleted.
 
-## Next milestone
+## Tools and resources
 
-1. **Tools.** Inventory the operations exposed by the installed CLI and the existing command workbench. Identify which Codex tasks need dedicated controls, including how users can see the result or recover from a failed command.
-2. **MCP servers.** The panel already lists server records, edits their configuration and calls `mcp sync`. Start with one server in an isolated Codex home and verify that editing it preserves stored credentials and other Agents' enablement settings.
-3. **Skills.** The panel lists installed records. The current CLI exposes `skills discover`, `skills enable`, `skills disable` and `skills sync`. Verify those operations against temporary data and design the management interface around the capabilities available in the user's installed CLI.
+The [Codex tools inventory](CODEX_TOOLS.md) maps user tasks to the installed CLI and the panel's existing entry points.
+
+1. **Tools.** The inventory identifies dedicated controls, commands available through the workbench and operations that require a terminal.
+2. **MCP servers.** The Codex editor preserves stored credentials and other Agents' enablement settings. It reports whether the edit was saved and whether the named server in the Codex configuration file matches. Users can retry synchronization from the saved record.
+3. **Skills.** The Codex page shows the installation record, enablement and local file status. Discovery, per-Agent activation, synchronization and shared installation actions follow the capabilities reported by the installed CLI.
 
 For each workflow, review the design before implementation and verify the user-visible result through its normal entry point. Source release acceptance is tracked in the [release checklist](RELEASING.md).
 

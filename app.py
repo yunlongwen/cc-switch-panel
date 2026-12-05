@@ -18,6 +18,8 @@ from pathlib import Path
 from contextlib import contextmanager
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -544,7 +546,189 @@ def resources(kind: str, app: str = 'codex'):
     table = {'mcp': 'mcp_servers', 'prompts': 'prompts', 'skills': 'skills'}[kind]
     with database() as con:
         rows = con.execute(f'SELECT * FROM {table}' + (' WHERE app_type=?' if kind == 'prompts' else ''), (db_agent(app),) if kind == 'prompts' else ()).fetchall()
-    return {'ok': True, 'items': [redact(dict(r)) if kind != 'mcp' else {**dict(r), 'server_config': redact(json.loads(r['server_config']))} for r in rows]}
+    return {'ok': True, 'items': [redact(dict(r)) if kind != 'mcp' else {**dict(r), 'server_config': mask_mcp_config(json.loads(r['server_config']))} for r in rows]}
+
+
+class McpIdentity(BaseModel):
+    id: str = Field(min_length=1, max_length=160, pattern=r'^[a-zA-Z0-9_.:/-]+$')
+
+
+class CodexMcp(McpIdentity):
+    name: str = Field(min_length=1, max_length=150)
+    description: str = ''
+    config: dict
+    enabled_codex: bool
+    create: bool
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(req, exc):
+    if req.url.path in ('/api/codex/mcp', '/api/codex/mcp/sync'):
+        # Validation errors can include the request body, including raw credentials.
+        return JSONResponse({'ok': False, 'error': '请检查 MCP 服务的标识、名称和配置格式'}, status_code=422)
+    return await request_validation_exception_handler(req, exc)
+
+
+def mask_mcp_config(config):
+    masked = redact(config)
+    for key in ('env', 'headers', 'http_headers'):
+        if isinstance(config.get(key), dict):
+            masked[key] = {name: MASK for name in config[key]}
+    # Arguments and URLs can carry positional tokens independent of their names.
+    if config.get('args'):
+        masked['args'] = MASK
+    url = config.get('url')
+    if isinstance(url, str) and any(char in url for char in ('@', '?', '#')):
+        masked['url'] = MASK
+    return masked
+
+
+def live_mcp_servers():
+    try:
+        with Path(CODEX_CONFIG).open('rb') as source:
+            servers = tomllib.load(source).get('mcp_servers', {})
+        return servers if isinstance(servers, dict) else None
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+
+
+def mcp_sync_status(server_id, config, enabled, servers):
+    if servers is None:
+        return 'unverified'
+    if not enabled:
+        return 'mismatch' if server_id in servers else 'matched'
+    expected = {k: v for k, v in config.items() if k != 'type'}
+    if config.get('url') and 'headers' in expected:
+        expected['http_headers'] = expected.pop('headers')
+    # The CLI omits empty standard transport fields when generating Codex TOML.
+    for key in ('args', 'env', 'http_headers'):
+        if expected.get(key) in ([], {}):
+            expected.pop(key)
+    return 'matched' if servers.get(server_id) == expected else 'mismatch'
+
+
+def cli_home():
+    return Path(os.environ.get('CC_SWITCH_TEST_HOME') or Path.home())
+
+
+def cli_config_dir():
+    return Path(os.environ.get('CC_SWITCH_CONFIG_DIR') or cli_home() / '.cc-switch')
+
+
+def panel_skills_dir():
+    return Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex').expanduser() / 'skills'
+
+
+def codex_resource_write_error(kind):
+    # cc-switch uses its own database and Codex directory settings for these CLI commands.
+    root = cli_config_dir()
+    try:
+        if not root.is_absolute() or Path(DB).resolve() != (root / 'cc-switch.db').resolve():
+            return '面板与 cc-switch 使用的数据库不同。请核对 CC_SWITCH_DB 和 CC_SWITCH_CONFIG_DIR。'
+        try:
+            settings = json.loads((root / 'settings.json').read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            settings = {}
+        cli_codex = Path(settings.get('codexConfigDir') or cli_home() / '.codex')
+        name, target = ('skills', panel_skills_dir()) if kind == 'skills' else ('config.toml', Path(CODEX_CONFIG))
+        if not cli_codex.is_absolute() or (cli_codex / name).resolve() != target.resolve():
+            return '面板与 cc-switch 使用的 Codex 路径不同。请核对面板的 Codex 路径和 cc-switch 的 codexConfigDir。'
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+        return '无法核对 cc-switch 的数据库或 Codex 路径，请检查服务账户的 settings.json 和目录权限。'
+    return None
+
+
+def check_resource_paths(kind):
+    if error := codex_resource_write_error(kind):
+        raise HTTPException(409, error)
+
+
+@app.get('/api/codex/mcp')
+def codex_mcp_servers():
+    with LOCK, database() as con:
+        rows = con.execute('SELECT id,name,description,server_config,enabled_codex FROM mcp_servers ORDER BY name,id')
+        servers = live_mcp_servers()
+        items = []
+        for row in rows:
+            cfg = json.loads(row['server_config'])
+            enabled = bool(row['enabled_codex'])
+            items.append({'id': row['id'], 'name': row['name'], 'description': row['description'],
+                          'enabled_codex': enabled, 'server_config': mask_mcp_config(cfg),
+                          'sync_status': mcp_sync_status(row['id'], cfg, enabled, servers)})
+    return {'ok': True, 'items': items, 'write_error': codex_resource_write_error('mcp')}
+
+
+def sync_codex_mcp(server_id, cfg, enabled):
+    status = 'unverified'
+    synced = False
+    if live_mcp_servers() is None:
+        message = '已保存；请检查 Codex 配置文件的格式和权限后重试'
+    else:
+        action = 'enable' if enabled else 'disable'
+        try:
+            code, _ = run_cc(['mcp', action, '--apps', 'codex', '--', server_id], 'codex')
+        except HTTPException:
+            code = 1
+        status = mcp_sync_status(server_id, cfg, enabled, live_mcp_servers())
+        synced = code == 0 and status == 'matched'
+        if code:
+            message = '已保存；Codex 同步命令未完成，可重试同步'
+        elif not synced:
+            message = '已保存；Codex 配置文件尚未核对通过，可重试同步'
+        else:
+            message = '已保存并核对 Codex 配置文件'
+    return {'ok': True, 'saved': True, 'synced': synced, 'sync_status': status, 'message': message}
+
+
+def validate_mcp_config(cfg):
+    transport = [key for key in ('command', 'url') if key in cfg]
+    if len(transport) != 1 or not isinstance(cfg[transport[0]], str) or not cfg[transport[0]].strip():
+        raise HTTPException(400, 'MCP 配置需要指定一个非空 command 或 url')
+    if 'args' in cfg and (not isinstance(cfg['args'], list) or not all(isinstance(v, str) for v in cfg['args'])):
+        raise HTTPException(400, 'args 必须是字符串数组')
+    for key in ('env', 'headers', 'http_headers'):
+        if key in cfg and (not isinstance(cfg[key], dict) or not all(isinstance(v, str) for v in cfg[key].values())):
+            raise HTTPException(400, '环境变量和请求头需要使用字符串值')
+    if 'url' in cfg and 'headers' in cfg and 'http_headers' in cfg:
+        raise HTTPException(400, '仅可设置 headers 或 http_headers 其中一项')
+
+
+@app.put('/api/codex/mcp')
+def save_codex_mcp(p: CodexMcp):
+    if not p.name.strip():
+        raise HTTPException(400, '名称不能为空')
+    with LOCK:
+        check_resource_paths('mcp')
+        with database(True) as con:
+            row = con.execute('SELECT server_config FROM mcp_servers WHERE id=?', (p.id,)).fetchone()
+            if p.create and (row or p.id in (live_mcp_servers() or {})):
+                raise HTTPException(409, '服务标识已存在')
+            if not p.create and not row:
+                raise HTTPException(404, '找不到已保存的 MCP 服务')
+            cfg = merge_secret(p.config, json.loads(row['server_config']) if row else {})
+            validate_mcp_config(cfg)
+            if 'url' in cfg and 'type' not in cfg:
+                cfg['type'] = 'http'
+            backup()
+            params = (p.name.strip(), p.description, json.dumps(cfg), p.enabled_codex, p.id)
+            if p.create:
+                con.execute('INSERT INTO mcp_servers(name,description,server_config,enabled_codex,id) VALUES(?,?,?,?,?)', params)
+            else:
+                con.execute('UPDATE mcp_servers SET name=?,description=?,server_config=?,enabled_codex=? WHERE id=?', params)
+        return sync_codex_mcp(p.id, cfg, p.enabled_codex)
+
+
+@app.post('/api/codex/mcp/sync')
+def retry_codex_mcp(p: McpIdentity):
+    with LOCK:
+        check_resource_paths('mcp')
+        with database() as con:
+            row = con.execute('SELECT server_config,enabled_codex FROM mcp_servers WHERE id=?', (p.id,)).fetchone()
+        if not row:
+            raise HTTPException(404, '找不到已保存的 MCP 服务')
+        return sync_codex_mcp(p.id, json.loads(row['server_config']), bool(row['enabled_codex']))
 
 
 class Resource(BaseModel):
@@ -640,6 +824,229 @@ def commands(path: str = ''):
     if not path:
         return {'ok': True, 'commands': [{'name': g} for g in GROUPS]}
     return command_help(tuple(path.split('/')))
+
+
+SKILL_ACTIONS = ('discover', 'enable', 'disable', 'sync', 'install', 'update', 'uninstall')
+
+
+def skill_directories(available):
+    live = panel_skills_dir()
+    source = cli_config_dir() / 'skills'
+    if 'storage-location' in available:
+        try:
+            code, location = run_cc(['skills', 'storage-location'], timeout=10)
+        except HTTPException:
+            return None, live
+        source = {'cc-switch': source, 'unified': cli_home() / '.agents/skills'}.get(location) if code == 0 else None
+    return source, live
+
+
+def skill_file_status(root, directory):
+    if root is None or not valid_skill_directory(directory):
+        return 'unverified'
+    path = root / directory
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return 'absent'
+    except OSError:
+        return 'unverified'
+    try:
+        return 'present' if stat.S_ISREG((path / 'SKILL.md').stat().st_mode) else 'unverified'
+    except OSError:
+        return 'unverified'
+
+
+def valid_skill_directory(directory):
+    return isinstance(directory, str) and directory not in ('', '.', '..') and Path(directory).name == directory
+
+
+def installed_skills(roots):
+    source_root, live_root = roots
+    with database() as con:
+        rows = con.execute('SELECT * FROM skills ORDER BY name,id').fetchall()
+    items = []
+    for row in rows:
+        r = dict(row)
+        directory = r['directory']
+        source = f"{r['repo_owner']}/{r['repo_name']}" if r.get('repo_owner') and r.get('repo_name') else None
+        items.append({'id': r['id'], 'name': r['name'], 'description': r.get('description') or '',
+                      'directory': directory, 'installed': True, 'enabled_codex': bool(r['enabled_codex']),
+                      'source': source, 'branch': r.get('repo_branch') if source else None,
+                      'other_apps': [k[8:] for k,v in r.items() if k.startswith('enabled_') and k != 'enabled_codex' and v],
+                      'source_status': skill_file_status(source_root, directory),
+                      'live_status': skill_file_status(live_root, directory)})
+    return items
+
+
+def skill_commands():
+    return {c['name'] for c in command_help(('skills',))['commands']}
+
+
+@app.get('/api/codex/skills')
+def codex_skills():
+    with LOCK:
+        write_error = codex_resource_write_error('skills')
+        try:
+            available = set() if write_error else skill_commands()
+        except HTTPException:
+            available = set()
+        roots = (None, panel_skills_dir()) if write_error else skill_directories(available)
+        return {'ok': True, 'write_error': write_error, 'capabilities': {a: a in available for a in SKILL_ACTIONS},
+                'items': installed_skills(roots)}
+
+
+class SkillRequest(BaseModel):
+    spec: str = Field(default='', max_length=512)
+
+
+def same_skill_entry(source, live):
+    """Compare copies without following links embedded in a skill."""
+    mode = source.lstat().st_mode
+    if live.lstat().st_mode != mode:
+        return False
+    if stat.S_ISLNK(mode):
+        return source.readlink() == live.readlink()
+    if stat.S_ISDIR(mode):
+        names = set(os.listdir(source))
+        return names == set(os.listdir(live)) and all(same_skill_entry(source / n, live / n) for n in names)
+    if not stat.S_ISREG(mode):
+        return False
+    with source.open('rb') as original, live.open('rb') as copy:
+        while chunk := original.read(65536):
+            if copy.read(len(chunk)) != chunk:
+                return False
+        return not copy.read(1)
+
+
+def managed_skill_target(source, live):
+    try:
+        if source.is_symlink() or not source.is_dir():
+            return False
+        if live.is_symlink():
+            return live.resolve(strict=True) == source.resolve(strict=True)
+        return not source.samefile(live) and same_skill_entry(source, live)
+    except (OSError, RuntimeError):
+        return False
+
+
+def skill_verified(item, roots):
+    if item['source_status'] != 'present':
+        return False
+    if not item['enabled_codex']:
+        return item['live_status'] == 'absent'
+    return item['live_status'] == 'present' and managed_skill_target(*(root / item['directory'] for root in roots))
+
+
+def shared_skill_destinations():
+    home = cli_home()
+    defaults = {'claude': '.claude', 'gemini': '.gemini', 'opencode': '.config/opencode',
+                'hermes': '.hermes', 'pi': '.pi/agent'}
+    try:
+        try:
+            settings = json.loads((cli_config_dir() / 'settings.json').read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            settings = {}
+        defaults['hermes'] = os.environ.get('HERMES_HOME') or defaults['hermes']
+        defaults['pi'] = os.environ.get('PI_CODING_AGENT_DIR') or defaults['pi']
+        if os.environ.get('CLAUDE_CONFIG_DIR'):
+            settings['claudeConfigDir'] = os.environ['CLAUDE_CONFIG_DIR']
+        targets = {app: Path(settings.get(app + 'ConfigDir') or home / directory) / 'skills'
+                   for app, directory in defaults.items()}
+        if not all(root.is_absolute() for root in targets.values()):
+            raise ValueError()
+        return targets
+    except (OSError, ValueError, TypeError, AttributeError):
+        raise HTTPException(409, '无法核对其他 Agent 的 Skills 目录。请检查 cc-switch 路径设置。') from None
+
+
+def check_skill_targets(action, spec, rows, current, roots):
+    source_root, codex_root = roots
+    if source_root is None:
+        raise HTTPException(409, '无法核对共享 Skills 安装目录，请检查存储位置。')
+    destinations = {'codex': codex_root}
+    if action in ('update', 'uninstall'):
+        destinations.update(shared_skill_destinations())
+    if action == 'install':
+        directory = spec.split(':')[1]
+        if any(i['directory'] == directory for i in rows) or skill_file_status(source_root, directory) != 'absent':
+            raise HTTPException(409, '已存在同名安装。请核对安装记录或选择更新。')
+        relevant = [{'directory': directory, 'enabled_codex': False, 'other_apps': []}]
+    else:
+        relevant = rows if action == 'sync' else [current]
+    for item in relevant:
+        directory = item['directory']
+        if not valid_skill_directory(directory) or sum(r['directory'] == directory for r in rows) > 1:
+            raise HTTPException(409, '存在无法核对归属的 Skills 目录，请检查安装记录。')
+        source = source_root / directory
+        if action != 'install' and (source.is_symlink() or item['source_status'] != 'present'):
+            raise HTTPException(409, '无法核对共享 Skill 安装，请检查安装目录和文件。')
+        for agent_name, root in destinations.items():
+            if skill_file_status(root, directory) == 'absent':
+                continue
+            enabled = item['enabled_codex'] if agent_name == 'codex' else agent_name in item['other_apps']
+            if not enabled or not managed_skill_target(source, root / directory):
+                raise HTTPException(409, f'{agent_name} 的同名目录含未托管或已修改的文件。请先核对并移走需保留的目录，再重试。')
+
+
+@app.post('/api/codex/skills/{action}')
+def codex_skill_action(action: str, p: SkillRequest):
+    spec = p.spec.strip()
+    with LOCK:
+        check_resource_paths('skills')
+        available = skill_commands()
+        if action not in SKILL_ACTIONS or action not in available:
+            raise HTTPException(400, '当前 cc-switch 不支持此 Skills 操作')
+        if action == 'sync' and spec:
+            raise HTTPException(400, '同步操作面向 Codex 的全部已启用 Skills')
+        args = ['skills', action] + (['--', spec] if spec else [])
+        if action == 'discover':
+            output = run_skill_command(args)
+            return {'ok': True, 'stage': 'completed', 'message': '已查询启用的仓库', 'output': output}
+        roots = skill_directories(available)
+        before = installed_skills(roots)
+        current = next((i for i in before if i['id'] == spec), None)
+        if action == 'install':
+            if not re.fullmatch(r'[\w.-]+/[\w.-]+:[\w.-]+', spec) or any(
+                    part in ('.','..') for part in re.split(r'[/:]', spec)):
+                raise HTTPException(400, '请指定完整来源 owner/repo:directory')
+        elif action != 'sync':
+            if current is None:
+                raise HTTPException(404, '已安装的 Skill 不存在，请刷新列表')
+            if not valid_skill_directory(current['directory']):
+                raise HTTPException(409, '无法核对已安装的 Skill 目录')
+            if action == 'update' and not current['source']:
+                raise HTTPException(400, '本地 Skill 没有可更新的仓库来源')
+        check_skill_targets(action, spec, before, current, roots)
+        backup()
+        output = run_skill_command(args)
+        after = installed_skills(roots)
+        changed = next((i for i in after if i['id'] == spec), None)
+        if action == 'sync':
+            verified = all(skill_verified(i, roots) for i in after)
+        elif action == 'uninstall':
+            verified = changed is None and all(skill_file_status(root, current['directory']) == 'absent' for root in roots)
+        elif action == 'install':
+            source, directory = spec.split(':')
+            installed = next((i for i in after if i['source'] == source and i['directory'] == directory), None)
+            verified = installed and installed['enabled_codex'] and skill_verified(installed, roots)
+        else:
+            enabled = action == 'enable' if action != 'update' else current['enabled_codex']
+            verified = (changed and changed['enabled_codex'] == enabled and changed['other_apps'] == current['other_apps']
+                        and skill_verified(changed, roots))
+        if not verified:
+            raise HTTPException(409, {'stage': 'file_sync', 'error': 'CLI 已执行，但数据库或 Skills 文件与预期不符。请刷新列表并检查目录与服务权限。'})
+        return {'ok': True, 'stage': 'verified', 'message': '已核对安装记录和 Codex Skills 文件状态', 'output': output}
+
+
+def run_skill_command(args):
+    try:
+        code, output = run_cc(args)
+    except HTTPException as error:
+        raise HTTPException(error.status_code, {'stage': 'apply', 'error': error.detail}) from error
+    if code:
+        raise HTTPException(400, {'stage': 'apply', 'error': output or f'cc-switch 退出码 {code}'})
+    return output
 
 
 class Command(BaseModel):

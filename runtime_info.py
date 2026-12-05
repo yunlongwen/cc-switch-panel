@@ -30,4 +30,4 @@ def load_runtime(root: Path):
         pass
     return {'ok': True, 'api_version': 1, 'build_id': build_id, 'capabilities': {'codex': {
         'model_save': True, 'connection_metadata': True, 'connection_auth': True, 'file_readback': True, 'diagnostics': True,
-        'connection_validation': True}}}
+        'connection_validation': True, 'mcp_management': True, 'skills_management': True}}}

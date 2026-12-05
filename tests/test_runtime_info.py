@@ -26,6 +26,12 @@ def copy_sources(tmp_path):
         shutil.copyfile(ROOT / name, destination)
 
 
+def test_codex_resource_endpoints_are_advertised(tmp_path):
+    capabilities = runtime_module().load_runtime(tmp_path)['capabilities']['codex']
+    assert capabilities['mcp_management'] is True
+    assert capabilities['skills_management'] is True
+
+
 def test_build_covers_backend_shell_and_frontend(tmp_path):
     runtime = runtime_module()
     copy_sources(tmp_path)
