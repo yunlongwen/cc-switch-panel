@@ -8,6 +8,8 @@ Configure the panel in its process environment. Values are read at startup. The 
 | `CC_SWITCH_DB` | `$HOME/.cc-switch/cc-switch.db` | Existing cc-switch SQLite database. The panel does not create a replacement database. |
 | `CODEX_HOME` | `$HOME/.codex` | Codex home used by the CLI process. |
 | `CC_SWITCH_CODEX_CONFIG` | `$CODEX_HOME/config.toml` | Codex file inspected and updated by supported operations. This path must agree with the CLI's effective Codex home. |
+| `CC_SWITCH_CODEX_MODELS_JSON` | `$CODEX_HOME/models.json` | Codex `/model` catalog file written by the push-to-/model action. Must match the CLI's effective Codex home. |
+| `CC_SWITCH_CODEX_MODEL_OWNERSHIP` | `$CODEX_HOME/ccswitch-model-ownership.json` | Side-car file tracking which connection declared each pushed model; used to clean up entries when a connection is deleted. |
 | `XDG_STATE_HOME` | `$HOME/.local/state` | Base for panel-specific state. |
 | `CC_SWITCH_BACKUPS` | `$XDG_STATE_HOME/ccswitch-panel/backups` | Location for pre-edit SQLite backups. The directory must be service-owned and private (`0700`); backup files use `0600`. |
 | `CC_SWITCH_PUBLIC_ORIGINS` | Empty | Optional comma-separated exact `http`/`https` origins allowed for cross-origin writes. Same-origin writes need no entry. |
