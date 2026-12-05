@@ -453,6 +453,7 @@ def test_prompt_create_and_update(client):
     assert client.get('/api/resources/prompts?app=claude').json()['items'][0]['content']=='Updated'
 
 
+@pytest.mark.skipif(not Path(panel.CC).is_file(), reason='cc-switch binary is not installed')
 def test_command_help_from_real_binary(client):
     r=client.get('/api/commands?path=provider/add').json()
     assert r['ok']
@@ -460,9 +461,17 @@ def test_command_help_from_real_binary(client):
     assert client.get('/api/commands?path=provider/edit').json()['interactive']
 
 
-def test_command_validation_and_literal_arguments(client):
-    panel.command_help(('provider',))
-    panel.command_help(('provider','add'))
+def test_command_validation_and_literal_arguments(client, request):
+    responses = {
+        ('provider', '--help'): 'Commands:\n  add  Add provider\n  edit  Edit provider',
+        ('provider', 'add', '--help'): 'Options:\n  --name <NAME>  Name\n  --api-key <KEY>  API key',
+        ('provider', 'edit', '--help'): 'Options:\n  --help  Print help',
+    }
+    panel.command_help.cache_clear()
+    request.addfinalizer(panel.command_help.cache_clear)
+    with patch.object(panel, 'run_cc', side_effect=lambda args, **kwargs: (0, responses[tuple(args)])):
+        for args in responses:
+            panel.command_help(args[:-1])
     with patch.object(panel,'run_cc',return_value=(0,'done')) as run:
         payload={'path':['provider','add'],'values':{'--name':'$(touch /tmp/never)','--api-key':'secret'},'confirmed':True}
         assert client.post('/api/commands',json=payload).status_code==200
