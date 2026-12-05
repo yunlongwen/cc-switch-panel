@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve CC Switch Studio. The project prioritizes Codex and expands to other Agents gradually while preserving their existing configurations.
+Thanks for helping improve CC Switch Panel. The project prioritizes Codex and expands to other Agents gradually while preserving their existing configurations.
 
 ## Local setup
 

@@ -31,7 +31,7 @@ class PageInspector(HTMLParser):
 def test_built_page_is_self_contained_and_current():
     page = (ROOT / 'index.html').read_text()
     version = source_build_id(ROOT)
-    assert '<title>CC Switch Studio · Agent 工作空间</title>' in page
+    assert '<title>CC Switch Panel · Agent 工作空间</title>' in page
     assert json.loads((ROOT / 'runtime-build.json').read_text()) == {'build_id': version}
     assert f'name="ccswitch-build" content="{version}"' in page, 'Run python3 scripts/build_frontend.py'
     inspector = PageInspector()
@@ -46,7 +46,7 @@ def test_built_page_is_self_contained_and_current():
 
 def test_shell_keeps_editing_out_of_default_workspace():
     shell = (ROOT / 'ui/shell.html').read_text()
-    assert '<title>CC Switch Studio · Agent 工作空间</title>' in shell
+    assert '<title>CC Switch Panel · Agent 工作空间</title>' in shell
     inspector = PageInspector()
     inspector.feed(shell)
     assert 'model-drawer' in inspector.ids

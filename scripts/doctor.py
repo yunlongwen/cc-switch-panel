@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only checks for a local CC Switch Studio installation."""
+"""Read-only checks for a local CC Switch Panel installation."""
 import argparse
 import json
 import os

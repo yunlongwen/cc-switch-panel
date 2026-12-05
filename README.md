@@ -1,6 +1,8 @@
-# CC Switch Studio
+# CC Switch Panel
 
-A self-hosted web studio for managing cc-switch configuration. The product is Codex-first: it provides a dedicated model workspace and preserves the existing configuration database, while other Agents retain CLI-backed workflows and are expanded gradually.
+English | [简体中文](README_ZH.md)
+
+A self-hosted web panel for managing cc-switch configuration. The product is Codex-first: it provides a dedicated model workspace and preserves the existing configuration database, while other Agents retain CLI-backed workflows and are expanded gradually.
 
 > **License:** MIT — see [LICENSE](LICENSE). Built on top of [CC Switch](https://github.com/farion1231/cc-switch) (MIT); third-party components keep their own licenses, see [third-party notices](THIRD_PARTY_NOTICES.md).
 
@@ -80,4 +82,4 @@ Use the same service account and `CODEX_HOME` for the panel and cc-switch CLI wh
 
 ## Contributing and licensing
 
-Contribution guidance is in [CONTRIBUTING.md](CONTRIBUTING.md). The project is in pre-release development. A license choice by the maintainer is required before the original project code can be published as an open-source release or packaged for redistribution.
+Contribution guidance is in [CONTRIBUTING.md](CONTRIBUTING.md). The project is in pre-release development and is published under the MIT license; redistribution must retain the license and third-party notices.
