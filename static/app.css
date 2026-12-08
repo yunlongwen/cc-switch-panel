@@ -60,3 +60,5 @@ dialog.search-dialog{width:min(590px,94vw);padding:0;border-radius:15px;margin-t
 .skill-market-state{color:var(--secondary)}
 @media(max-width:550px){.skill-market-meta{display:grid}.skill-market-info a{font-size:14px}#skill-market-results button{min-height:44px}#skill-market-query{font-size:16px}}
 @media(max-width:550px){#editor{width:96vw;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);overflow-y:auto;padding:18px}#editor .form-row{grid-template-columns:minmax(0,1fr);gap:0}#editor .dialog-footer{flex-wrap:wrap;gap:8px;margin-top:18px;padding-top:15px}#editor .dialog-footer .primary{margin-left:auto}}
+#command-feedback{white-space:pre-line;overflow-wrap:anywhere}
+#command-form [aria-invalid=true]{border-color:var(--red)}

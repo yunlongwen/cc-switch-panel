@@ -235,6 +235,8 @@ async def http_error(req, exc):
     if isinstance(exc.detail, dict):
         detail = exc.detail
         body = {'ok': False, 'error': str(detail.get('error', '操作未完成'))}
+        if isinstance(detail.get('field'), str):
+            body['field'] = detail['field']
         if detail.get('category') in {'invalid_url', 'invalid_credentials', 'invalid_model', 'unsupported_protocol',
                                       'timeout', 'network_error', 'upstream_error', 'invalid_response', 'response_too_large'}:
             body['category'] = detail['category']
@@ -566,6 +568,15 @@ class CodexMcp(McpIdentity):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(req, exc):
+    if req.url.path == '/api/commands':
+        body = {'ok': False, 'error': '请检查命令路径和参数格式'}
+        for error in exc.errors():
+            loc = error.get('loc', ())
+            if loc[:2] == ('body', 'values') and len(loc) > 2 and isinstance(loc[2], str):
+                if re.fullmatch(r'--[\w-]+|<[\w.-]+>|\[[\w.-]+\]', loc[2]):
+                    body['field'] = loc[2]
+                break
+        return JSONResponse(body, status_code=422)
     if req.url.path in ('/api/codex/mcp', '/api/codex/mcp/sync'):
         # Validation errors can include the request body, including raw credentials.
         return JSONResponse({'ok': False, 'error': '请检查 MCP 服务的标识、名称和配置格式'}, status_code=422)
@@ -821,7 +832,11 @@ def command_help(path: tuple):
     if not path:
         return {'ok': True, 'commands': [group for group in commands if group['name'] in GROUPS]}
     interactive = (path[0] == 'auth' and path[-1] in ('login', 'add')) or (path[0] == 'mcp' and path[-1] in ('add', 'edit')) or (path[0] == 'provider' and path[-1] == 'edit') or (path[0] == 'prompts' and path[-1] in ('create', 'edit')) or path[-1] in ('serve', 'watch', 'follow')
-    return {'ok': True, 'path': list(path), 'help': out, 'commands': commands, 'fields': fields, 'interactive': interactive}
+    info = {'ok': True, 'path': list(path), 'help': out, 'commands': commands, 'fields': fields, 'interactive': interactive}
+    scopes = {('skills', 'list'): 'read_only', ('skills', 'disable'): 'agent', ('skills', 'uninstall'): 'shared'}
+    if path in scopes:
+        info['scope'] = scopes[path]
+    return info
 
 
 @app.get('/api/commands')
@@ -1009,6 +1024,7 @@ def check_skill_targets(action, spec, rows, current, roots):
             enabled = item['enabled_codex'] if agent_name == 'codex' else agent_name in item['other_apps']
             if not enabled or not managed_skill_target(source, root / directory):
                 raise HTTPException(409, f'{agent_name} 的同名目录含未托管或已修改的文件。请先核对并移走需保留的目录，再重试。')
+    return destinations
 
 
 def market_install_roots(key):
@@ -1098,7 +1114,10 @@ def apply_market_skill(key, p, stage, metadata, roots):
 
 @app.post('/api/codex/skills/{action}')
 def codex_skill_action(action: str, p: SkillRequest):
-    spec = p.spec.strip()
+    return apply_codex_skill_action(action, p.spec.strip())
+
+
+def apply_codex_skill_action(action, spec, workbench_field=None):
     with LOCK:
         check_resource_paths('skills')
         available = skill_commands()
@@ -1106,13 +1125,20 @@ def codex_skill_action(action: str, p: SkillRequest):
             raise HTTPException(400, '当前 cc-switch 不支持此 Skills 操作')
         if action == 'sync' and spec:
             raise HTTPException(400, '同步操作面向 Codex 的全部已启用 Skills')
-        args = ['skills', action] + (['--', spec] if spec else [])
         if action == 'discover':
-            output = run_skill_command(args)
+            output = run_skill_command(['skills', action] + (['--', spec] if spec else []))
             return {'ok': True, 'stage': 'completed', 'message': '已查询启用的仓库', 'output': output}
         roots = skill_directories(available)
         before = installed_skills(roots)
         current = next((i for i in before if i['id'] == spec), None)
+        if workbench_field:
+            matches = [i for i in before if spec in (i['id'], i['directory'])]
+            if not matches:
+                raise HTTPException(400, {'field': workbench_field, 'error': '找不到对应的已安装技能，请核对目录或 ID'})
+            current = matches[0]
+            if len(matches) != 1 or any(i is not current and i['directory'] == current['id'] for i in before):
+                raise HTTPException(409, {'field': workbench_field, 'error': '技能目录或 ID 匹配多个安装记录，请核对目标'})
+            spec = current['id']
         if action == 'install':
             if not re.fullmatch(r'[\w.-]+/[\w.-]+:[\w.-]+', spec) or any(
                     part in ('.','..') for part in re.split(r'[/:]', spec)):
@@ -1124,15 +1150,16 @@ def codex_skill_action(action: str, p: SkillRequest):
                 raise HTTPException(409, '无法核对已安装的 Skill 目录')
             if action == 'update' and not current['source']:
                 raise HTTPException(400, '本地 Skill 没有可更新的仓库来源')
-        check_skill_targets(action, spec, before, current, roots)
+        destinations = check_skill_targets(action, spec, before, current, roots)
         backup()
-        output = run_skill_command(args)
+        output = run_skill_command(['skills', action] + (['--', spec] if spec else []))
         after = installed_skills(roots)
         changed = next((i for i in after if i['id'] == spec), None)
         if action == 'sync':
             verified = all(skill_verified(i, roots) for i in after)
         elif action == 'uninstall':
-            verified = changed is None and all(skill_file_status(root, current['directory']) == 'absent' for root in roots)
+            verified = changed is None and all(skill_file_status(root, current['directory']) == 'absent'
+                                               for root in (roots[0], *destinations.values()))
         elif action == 'install':
             source, directory = spec.split(':')
             installed = next((i for i in after if i['source'] == source and i['directory'] == directory), None)
@@ -1173,7 +1200,7 @@ def execute(p: Command, app: str = 'codex'):
     info = command_help(tuple(p.path))
     if info['commands'] or info['interactive']:
         raise HTTPException(400, '此操作需要交互终端；供应商/MCP/提示词请使用可视化编辑器')
-    if not p.confirmed:
+    if info.get('scope') != 'read_only' and not p.confirmed:
         raise HTTPException(400, '请确认操作')
     known = {f['name'] for f in info['fields']}
     if set(p.values) - known:
@@ -1182,19 +1209,37 @@ def execute(p: Command, app: str = 'codex'):
     for f in sorted(info['fields'], key=lambda f: not f.get('positional', False)):
         val = p.values.get(f['name'])
         if f['required'] and not val:
-            raise HTTPException(400, '缺少参数 ' + f['name'])
+            raise HTTPException(400, {'field': f['name'], 'error': '缺少参数 ' + f['name']})
         if val is None or val is False or val == '':
             continue
         if not f['value']:
             if val is not True:
-                raise HTTPException(400, '开关参数格式错误')
+                raise HTTPException(400, {'field': f['name'], 'error': '开关参数格式错误'})
             args.append(f['name'])
         else:
             vals = val if isinstance(val, list) else [val]
             if any(not isinstance(v, str) or '\x00' in v or (f.get('positional') and v.startswith('-')) for v in vals):
-                raise HTTPException(400, '参数格式错误')
+                raise HTTPException(400, {'field': f['name'], 'error': '参数格式错误'})
             for v in vals:
                 args.extend([v] if f.get('positional') else [f['name'], v])
+    if app == 'codex' and p.path in (['skills', 'disable'], ['skills', 'uninstall']):
+        if p.values.get('--apps'):
+            apps = p.values['--apps']
+            apps = apps if isinstance(apps, list) else [apps]
+            if any(name.strip() != 'codex' for value in apps for name in value.split(',')):
+                raise HTTPException(400, {'field': '--apps', 'error': '停用范围为 Codex，请核对 --apps'})
+        positional = next((f['name'] for f in info['fields'] if f.get('positional')), None)
+        if positional is None:
+            raise HTTPException(400, '当前 cc-switch 未提供可核对的技能参数')
+        for field in p.values:
+            if field not in (positional, '--apps') and p.values[field]:
+                raise HTTPException(400, {'field': field, 'error': '此参数不在已核对的执行范围内'})
+        spec = p.values.get(positional)
+        if isinstance(spec, list) and len(spec) == 1:
+            spec = spec[0]
+        if not isinstance(spec, str) or not spec.strip():
+            raise HTTPException(400, {'field': positional, 'error': '请输入一个已安装技能的目录或 ID'})
+        return apply_codex_skill_action(p.path[1], spec.strip(), positional)
     return cli(args, app)
 
 
