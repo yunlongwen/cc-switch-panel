@@ -787,7 +787,7 @@ def save_resource(kind: str, p: Resource, app: str = 'codex'):
 
 @functools.lru_cache(maxsize=512)
 def command_help(path: tuple):
-    if not path or path[0] not in GROUPS or len(path) > 5 or any(not re.fullmatch(r'[a-z][a-z0-9-]*', x) for x in path):
+    if path and (path[0] not in GROUPS or len(path) > 5 or any(not re.fullmatch(r'[a-z][a-z0-9-]*', x) for x in path)):
         raise HTTPException(400, '无效命令路径')
     code, out = run_cc([*path, '--help'], timeout=10)
     if code:
@@ -818,15 +818,22 @@ def command_help(path: tuple):
                 fields.append(current)
             elif line.startswith('          ') and current:
                 current['description'] = (current['description'] + ' ' + line.strip()).strip()
+    if not path:
+        return {'ok': True, 'commands': [group for group in commands if group['name'] in GROUPS]}
     interactive = (path[0] == 'auth' and path[-1] in ('login', 'add')) or (path[0] == 'mcp' and path[-1] in ('add', 'edit')) or (path[0] == 'provider' and path[-1] == 'edit') or (path[0] == 'prompts' and path[-1] in ('create', 'edit')) or path[-1] in ('serve', 'watch', 'follow')
     return {'ok': True, 'path': list(path), 'help': out, 'commands': commands, 'fields': fields, 'interactive': interactive}
 
 
 @app.get('/api/commands')
 def commands(path: str = ''):
+    root = command_help(())
     if not path:
-        return {'ok': True, 'commands': [{'name': g} for g in GROUPS]}
-    return command_help(tuple(path.split('/')))
+        return root
+    parts = tuple(path.split('/'))
+    groups = [group['name'] for group in root['commands']]
+    if parts[0] not in groups:
+        raise HTTPException(400, '当前 cc-switch 不支持此命令分组')
+    return {**command_help(parts), 'groups': groups}
 
 
 SKILL_ACTIONS = ('discover', 'enable', 'disable', 'sync', 'install', 'update', 'uninstall')

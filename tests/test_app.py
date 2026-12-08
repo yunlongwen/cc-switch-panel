@@ -461,6 +461,22 @@ def test_command_help_from_real_binary(client):
     assert client.get('/api/commands?path=provider/edit').json()['interactive']
 
 
+def test_workbench_groups_follow_the_installed_cli(client, request):
+    responses = {
+        ('--help',): 'Commands:\n  skills  Manage skills\n  update  Update binary\n  help  Print help',
+        ('skills', '--help'): 'Commands:\n  list  List installed skills',
+    }
+    panel.command_help.cache_clear()
+    request.addfinalizer(panel.command_help.cache_clear)
+    with patch.object(panel, 'run_cc', side_effect=lambda args, **kw: (0, responses[tuple(args)])):
+        root = client.get('/api/commands').json()
+        assert root['commands'] == [{'name': 'skills', 'description': 'Manage skills'}]
+        nested = client.get('/api/commands?path=skills').json()
+        assert nested['groups'] == ['skills']
+        assert nested['commands'][0]['name'] == 'list'
+        assert client.get('/api/commands?path=proxy').status_code == 400
+
+
 def test_command_validation_and_literal_arguments(client, request):
     responses = {
         ('provider', '--help'): 'Commands:\n  add  Add provider\n  edit  Edit provider',
