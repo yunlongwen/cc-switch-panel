@@ -21,7 +21,7 @@ For each workflow, review the design before implementation and verify the user-v
 
 ## Current focus
 
-The Codex model, tools, MCP and Skills workflows are implemented and version 0.1.0 is recorded. The next milestone is the tagged source pre-release: repeat the archive and deployment checks for the candidate, then publish the release record. Dedicated workspaces for additional Agents remain deferred.
+Version 0.1.0 is published as a tagged source pre-release and deployed from build `839990487b8b`. The next milestone is broader workbench write safety: extend scope-aware confirmation and timeout readback beyond Skills actions to the remaining CLI-backed write commands. Dedicated workspaces for additional Agents remain deferred.
 
 ## Explicitly out of scope until separately designed
 

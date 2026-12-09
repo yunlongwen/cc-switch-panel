@@ -8,7 +8,7 @@ CC Switch Panel is under active pre-release development. A public release must n
 - Build: `839990487b8b`
 - Archive: `dist/cc-switch-panel-source.tar.gz` (57 files)
 - Archive SHA-256: recorded in `dist/SHA256SUMS`; it is not embedded here because this file is part of the archive.
-- Verification: `make check`, `make doctor` and `make source` passed. An extracted archive also passed `make check` under an isolated home (215 Python tests plus the frontend suite; 3 CLI integration tests skipped because the isolated home had no cc-switch executable).
+- Verification: `make check`, `make doctor` and `make source` passed. An extracted archive also passed `make check` under an isolated home (217 Python tests plus the frontend suite; 3 CLI integration tests skipped because the isolated home had no cc-switch executable).
 - Archive review: the file list matches the export allowlist. The only environment-file entry is `.env.example`; no databases, backups, local workflow records or credentials are included. Direct dependency licenses are recorded in `THIRD_PARTY_NOTICES.md`.
 - Version metadata: `VERSION` contains `0.1.0`; `/api/runtime` exposes it as `version`.
 
