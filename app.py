@@ -917,9 +917,10 @@ def command_help(path: tuple):
         return {'ok': True, 'commands': [group for group in commands if group['name'] in GROUPS]}
     interactive = (path[0] == 'auth' and path[-1] in ('login', 'add')) or (path[0] == 'mcp' and path[-1] in ('add', 'edit')) or (path[0] == 'provider' and path[-1] == 'edit') or (path[0] == 'prompts' and path[-1] in ('create', 'edit')) or path[-1] in ('serve', 'watch', 'follow')
     info = {'ok': True, 'path': list(path), 'help': out, 'commands': commands, 'fields': fields, 'interactive': interactive}
-    scopes = {('skills', 'list'): 'read_only', ('skills', 'disable'): 'agent', ('skills', 'uninstall'): 'shared'}
-    if path in scopes:
-        info['scope'] = scopes[path]
+    if not commands:
+        scope, summary = command_scope(path)
+        info['scope'] = scope
+        info['scope_summary'] = summary
     return info
 
 

@@ -499,6 +499,36 @@ def test_command_validation_and_literal_arguments(client, request):
         assert client.post('/api/commands',json={'path':['provider','edit'],'confirmed':True}).status_code==400
 
 
+def test_workbench_write_requires_confirmation_before_cli(client, monkeypatch):
+    def fake_help(path):
+        if path == ('provider',):
+            return {'ok': True, 'commands': [{'name': 'switch'}], 'fields': [], 'interactive': False}
+        return {'ok': True, 'commands': [], 'interactive': False, 'scope': 'agent',
+                'scope_summary': '仅影响当前 Agent',
+                'fields': [{'name': '<ID>', 'value': True, 'required': True, 'positional': True}]}
+    monkeypatch.setattr(panel, 'command_help', fake_help)
+    calls = []
+    monkeypatch.setattr(panel, 'cli', lambda args, selected='codex': calls.append(args) or {'ok': True, 'output': ''})
+    payload = {'path': ['provider', 'switch'], 'values': {'<ID>': 'demo'}}
+    assert client.post('/api/commands', json=payload).status_code == 400
+    assert calls == []
+    assert client.post('/api/commands', json={**payload, 'confirmed': True}).status_code == 200
+    assert calls == [['provider', 'switch', 'demo']]
+
+
+def test_workbench_read_only_command_does_not_require_confirmation(client, monkeypatch):
+    def fake_help(path):
+        if path == ('provider',):
+            return {'ok': True, 'commands': [{'name': 'list'}], 'fields': [], 'interactive': False}
+        return {'ok': True, 'commands': [], 'fields': [], 'interactive': False,
+                'scope': 'read_only', 'scope_summary': '只读查询，不会修改配置'}
+    monkeypatch.setattr(panel, 'command_help', fake_help)
+    calls = []
+    monkeypatch.setattr(panel, 'cli', lambda args, selected='codex': calls.append(args) or {'ok': True, 'output': ''})
+    assert client.post('/api/commands', json={'path': ['provider', 'list']}).status_code == 200
+    assert calls == [['provider', 'list']]
+
+
 def test_assets_and_headers(client):
     r=client.get('/')
     assert r.status_code==200 and 'Agent 工作空间' in r.text

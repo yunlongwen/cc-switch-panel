@@ -17,7 +17,8 @@ def command(action, **values):
 
 def test_workbench_scope_and_verified_codex_changes(skills, tmp_path):
     client, path = skills
-    for action, scope in [('list', 'read_only'), ('disable', 'agent'), ('uninstall', 'shared')]:
+    for action, scope in [('list', 'read_only'), ('disable', 'agent'), ('uninstall', 'shared'),
+                          ('install', 'shared'), ('update', 'shared'), ('enable', 'agent')]:
         assert client.get('/api/commands?path=skills/' + action).json().get('scope') == scope
 
     listing = client.post('/api/commands', json={'path': ['skills', 'list']})
