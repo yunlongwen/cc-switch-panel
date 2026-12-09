@@ -41,7 +41,8 @@ def check_database(path):
 def check_frontend(root):
     runtime = load_runtime(root)
     build_id = runtime.get('build_id')
-    if not build_id:
+    version = runtime.get('version')
+    if not build_id or not version:
         return False
     try:
         page = (root / 'index.html').read_text(encoding='utf-8')
@@ -49,8 +50,9 @@ def check_frontend(root):
     except (OSError, ValueError):
         return False
     return (
-        manifest == {'build_id': build_id}
+        manifest == {'build_id': build_id, 'version': version}
         and f'name="ccswitch-build" content="{build_id}"' in page
+        and f'<meta name="ccswitch-version" content="{version}">' in page
         and '<!-- APP_' not in page
         and not re.search(r'<link\b[^>]*\brel=["\']stylesheet', page, re.I)
         and not re.search(r'<script\b[^>]*\bsrc=', page, re.I)

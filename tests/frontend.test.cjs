@@ -159,6 +159,7 @@ vm.runInContext(fs.readFileSync('static/app.js','utf8'),context);
    if(failCommandReadback&&commandRequests.length>1)return {ok:false,status:503,json:async()=>({error:'unavailable'})};
    return {ok:true,json:async()=>({ok:true,items:commandInventoryRows})};
   }
+  if(path.startsWith('/api/state?'))return {ok:true,json:async()=>({ok:true,providers:[{id:'safe-id'}]})};
   if(commandStatus===504)return {ok:false,status:504,json:async()=>({error:'timeout'})};
   if(commandStatus===400)return {ok:false,status:400,json:async()=>({error:'参数无效',field:'<SPEC>'})};
   if(commandStatus===201){commandInventoryRows=[];return {ok:true,json:async()=>({ok:true,stage:'verified'})}}
@@ -242,6 +243,13 @@ vm.runInContext(fs.readFileSync('static/app.js','utf8'),context);
  assert.match(element('#command-feedback').textContent,/结果待核对/);
  assert.equal(element('#command-status-page').dataset.page,'providers');
  assert.equal(element('#command-status-page').hidden,false);
+ assert.equal(commandSubmit.disabled,true,'a timed-out write must not be immediately repeatable');
+ assert.equal(element('#command-readback').hidden,false,'a timed-out write must offer a read-only state check');
+ const writesBeforeReadback=commandRequests.filter(([,body])=>body).length;
+ await vm.runInContext("readCommandState(document.querySelector('#command-form'))",context);
+ assert(!commandSubmit.disabled,'a successful state read may unlock another attempt');
+ assert.equal(commandRequests.filter(([,body])=>body).length,writesBeforeReadback,'reading state must not repeat the write');
+ assert(commandRequests.some(([path])=>path.startsWith('/api/state?')),'the state check reads the panel state endpoint');
  element('#result').close();context.fetch=originalFetch;
  vm.runInContext("selected='claude';page='models';renderAgentOverview()",context);
  assert(element('#content').innerHTML.includes('专属体验逐步完善'));
@@ -321,13 +329,14 @@ vm.runInContext(fs.readFileSync('static/app.js','utf8'),context);
  // Runtime negotiation failures must never masquerade as a missing old endpoint.
  legacyBackend=false;
  const normalFetch=context.fetch;
- const runtimeInfo={ok:true,api_version:1,build_id:'b'.repeat(12),capabilities:{codex:{model_save:true,connection_metadata:true,connection_auth:true,file_readback:true}}};
+ const runtimeInfo={ok:true,api_version:1,version:'0.1.0',build_id:'b'.repeat(12),capabilities:{codex:{model_save:true,connection_metadata:true,connection_auth:true,file_readback:true}}};
  let runtimeReply={ok:true,status:200,json:async()=>runtimeInfo};
  let stateReads=0;
  context.fetch=async(path,options={})=>{if(path.startsWith('/api/runtime'))return runtimeReply;if(path.startsWith('/api/state'))stateReads++;return normalFetch(path,options)};
  await vm.runInContext('dirty=false;load()',context);
  assert(element('#runtime-status').innerHTML.includes('页面与服务版本不同'));
  assert(element('#runtime-status').innerHTML.includes('诊断详情'));
+ assert(element('#runtime-status').innerHTML.includes('0.1.0'));
  assert.equal(vm.runInContext('connectionMetadataSupported()',context),true,'compatible mismatch must retain advertised capabilities');
  runtimeInfo.build_id=null;
  await vm.runInContext('load()',context);

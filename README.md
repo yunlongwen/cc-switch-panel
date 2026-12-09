@@ -4,7 +4,7 @@ English | [简体中文](README_ZH.md)
 
 A self-hosted web panel for managing cc-switch configuration. Codex has a dedicated model workspace, MCP editor and Skills manager backed by the existing configuration database. Other Agents retain their CLI-backed workflows.
 
-> **License:** MIT — see [LICENSE](LICENSE). Built on top of [CC Switch](https://github.com/farion1231/cc-switch) (MIT); third-party components keep their own licenses, see [third-party notices](THIRD_PARTY_NOTICES.md).
+> **Version:** 0.1.0 (source pre-release) · **License:** MIT — see [LICENSE](LICENSE). Built on top of [CC Switch](https://github.com/farion1231/cc-switch) (MIT); third-party components keep their own licenses, see [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Features
 
@@ -16,6 +16,7 @@ A self-hosted web panel for managing cc-switch configuration. Codex has a dedica
 - CLI-backed provider, resource and Agent workflows, constrained by the installed cc-switch CLI's actual capabilities.
 - Codex MCP editing with masked credentials, per-server synchronization and configuration-file readback. The Skills view distinguishes installation, Codex enablement and local file status, and uses the installed CLI's advertised operations. See the [tools inventory](docs/CODEX_TOOLS.md).
 - Search the skills.sh marketplace in the Codex Skills view, inspect the source repository and install a selected result.
+- The advanced workbench discovers command groups from the installed cc-switch CLI. Skills commands show whether they are read-only, Codex-only or shared and preserve input on validation errors; a timed-out workbench write stays locked until a read-only state check succeeds.
 - Self-contained frontend build without external CSS or JavaScript CDN dependencies.
 - Zhipu (BigModel) Responses compatibility: success payloads carrying a null `error` field, slug-based `/models` catalogs, and upstream error bodies surfaced verbatim on failure.
 - Push a connection's synced model catalog into the Codex `/model` picker (`models.json`) with per-connection ownership tracking; deleting a connection removes its sole-owned entries while shared ones are kept.

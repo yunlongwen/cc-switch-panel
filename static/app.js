@@ -72,9 +72,10 @@ function renderRuntimeStatus(){
   if(status==='legacy')message='当前服务未提供版本信息；已确认支持的旧接口可继续使用，完整编辑需更新并重启面板服务。';
   else if(status==='error')message=runtimeState.message;
   else if(status==='ready')message=!pageBuild||!info.build_id?'服务版本尚未确认，按实际接口能力提供编辑。':pageBuild===info.build_id?'页面与服务版本一致':'页面与服务版本不同，当前仅开放服务已支持的操作；请更新服务或重新加载页面。';
+  if(status==='ready'&&info?.version)message+=' · v'+info.version;
   if(status==='ready'){const caps=info.capabilities.codex,missing=[];if(!caps.model_save)missing.push('模型保存');if(!caps.connection_metadata)missing.push('连接名称、网站与备注');if(!caps.connection_auth)missing.push('地址与认证');if(!caps.file_readback)missing.push('文件回读验证');if(missing.length)message+=' 当前服务未提供：'+missing.join('、')+'。'}
   region.classList.toggle('runtime-warning',status==='error'||status==='legacy'||status==='ready'&&(!info.build_id||pageBuild!==info.build_id));
-  region.innerHTML=`<div class="runtime-summary"><span role="status">${esc(message)}</span><button type="button" class="text-button" data-reload-runtime ${status==='checking'?'disabled':''}>${icon('refresh')}重新读取</button></div><details><summary>诊断详情</summary><dl><div><dt>页面构建</dt><dd>${esc(pageBuild||'未知')}</dd></div><div><dt>服务构建</dt><dd>${esc(info?.build_id||'未知')}</dd></div><div><dt>接口版本</dt><dd>${esc(info?.api_version??'未知')}</dd></div></dl></details>`;
+  region.innerHTML=`<div class="runtime-summary"><span role="status">${esc(message)}</span><button type="button" class="text-button" data-reload-runtime ${status==='checking'?'disabled':''}>${icon('refresh')}重新读取</button></div><details><summary>诊断详情</summary><dl><div><dt>版本</dt><dd>${esc(info?.version||'未知')}</dd></div><div><dt>页面构建</dt><dd>${esc(pageBuild||'未知')}</dd></div><div><dt>服务构建</dt><dd>${esc(info?.build_id||'未知')}</dd></div><div><dt>接口版本</dt><dd>${esc(info?.api_version??'未知')}</dd></div></dl></details>`;
 }
 function guardRuntimeWrite(path,method,target){
   if(target!=='codex'||['GET','HEAD','OPTIONS'].includes(method))return;
@@ -503,6 +504,27 @@ function commandSkillAgents(item){
   const names=(item.other_apps||[]).map(id=>state.agents.find(a=>a.id===id)?.name||id);
   return [...(item.enabled_codex?['Codex']:[]),...names].join('、')||'无';
 }
+async function commandStateSummary(){
+  const group=commandPath[0],target=selected;
+  if(group==='skills'){
+    const data=await api(target==='codex'?'/api/codex/skills':'/api/resources/skills',{},target);
+    return '当前技能清单共 '+((data.items||[]).length)+' 项';
+  }
+  if(group==='mcp'){
+    const data=await api(target==='codex'?'/api/codex/mcp':'/api/resources/mcp',{},target);
+    return '当前 MCP 服务清单共 '+((data.items||[]).length)+' 项';
+  }
+  if(group==='prompts'){
+    const data=await api('/api/resources/prompts',{},target);
+    return '当前提示词清单共 '+((data.items||[]).length)+' 项';
+  }
+  if(group==='provider'){
+    const data=await api('/api/state',{},target);
+    return '当前服务连接共 '+((data.providers||[]).length)+' 个';
+  }
+  const data=await api('/api/state',{},target);
+  return '面板状态已刷新';
+}
 async function readCommandState(form){
   const check=form.commandCheck;
   if(!check||check.reading||!check.current())return;
@@ -511,15 +533,21 @@ async function readCommandState(form){
   busy(button,true);
   commandFeedback(check.message+' 正在读取当前状态…');
   try{
-    const inventory=await commandInventory();
-    if(!check.current())return;
-    const item=inventory.find(row=>row.id===check.id);
-    if(!check.id)commandFeedback(check.message+' 当前技能清单共 '+inventory.length+' 项。');
-    else if(!item)commandFeedback(check.message+'\n'+check.id+' · 当前清单没有此安装记录。'+(check.removalVerified?'本次卸载已核对共享安装及各 Agent 的技能目录。':'共享安装和 Codex 文件状态待核对。'));
-    else{
-      const file={present:'存在',absent:'不存在',unverified:'待核对'};
-      commandFeedback([check.message,item.id+' · 已安装，Codex '+(item.enabled_codex?'已启用':'已停用'),
-        '已启用 Agent：'+commandSkillAgents(item),'共享安装文件：'+(file[item.source_status]||'待核对')+' · Codex 文件：'+(file[item.live_status]||'待核对')].join('\n'));
+    if(check.resource){
+      const summary=await commandStateSummary();
+      if(!check.current())return;
+      commandFeedback(check.message+'\n'+summary+'。请核对资源页面后再决定是否重试。');
+    }else{
+      const inventory=await commandInventory();
+      if(!check.current())return;
+      const item=inventory.find(row=>row.id===check.id);
+      if(!check.id)commandFeedback(check.message+' 当前技能清单共 '+inventory.length+' 项。');
+      else if(!item)commandFeedback(check.message+'\n'+check.id+' · 当前清单没有此安装记录。'+(check.removalVerified?'本次卸载已核对共享安装及各 Agent 的技能目录。':'共享安装和 Codex 文件状态待核对。'));
+      else{
+        const file={present:'存在',absent:'不存在',unverified:'待核对'};
+        commandFeedback([check.message,item.id+' · 已安装，Codex '+(item.enabled_codex?'已启用':'已停用'),
+          '已启用 Agent：'+commandSkillAgents(item),'共享安装文件：'+(file[item.source_status]||'待核对')+' · Codex 文件：'+(file[item.live_status]||'待核对')].join('\n'));
+      }
     }
     check.checked=true;
   }catch(error){
@@ -607,8 +635,10 @@ async function submitWorkbenchCommand(form){
         const statusButton=$('#command-status-page');
         statusButton.dataset.page=targetPage;
         statusButton.hidden=false;
-        commandFeedback(message+' 请打开资源页面核对当前状态，再决定是否重试。');
-      }else commandFeedback(message+' 请从 CLI 原生帮助查找对应的查询命令，先核对状态再决定是否重试。');
+      }
+      form.commandCheck={id:null,message,current,checked:false,removalVerified:false,resource:path[0]};
+      $('#command-readback').hidden=false;
+      commandFeedback(message+' 请重新读取状态，核对资源页面后再决定是否重试。');
     }
   }catch(error){if(current())commandFeedback(error.message)}
   finally{

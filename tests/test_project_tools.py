@@ -11,7 +11,7 @@ from runtime_info import BUILD_SOURCES
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT_FILES = (
-    'AGENTS.md', 'DESIGN.md', 'README.md', 'README_ZH.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md',
+    'AGENTS.md', 'VERSION', 'DESIGN.md', 'README.md', 'README_ZH.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md',
     'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', '.gitignore', '.env.example',
     'requirements.txt', 'requirements-dev.txt', 'Makefile', 'app.py', 'runtime_info.py',
     'panel_settings.py', 'model_catalog.py', 'codex_diagnostics.py',
@@ -238,6 +238,7 @@ def test_export_is_deterministic_and_excludes_local_state(tmp_path):
                          for name in names if archive.getmember(name).isfile())
     assert 'cc-switch-panel/README.md' in names
     assert 'cc-switch-panel/README_ZH.md' in names
+    assert 'cc-switch-panel/VERSION' in names
     assert 'cc-switch-panel/AGENTS.md' not in names
     assert not any(name.startswith('cc-switch-panel/tools/superpowers/') for name in names)
     assert 'cc-switch-panel/tools/superpowers-source.json' not in names
@@ -261,6 +262,18 @@ def test_export_requires_current_built_page(tmp_path):
 
     assert result.returncode == 1
     assert 'build' in result.stderr.lower()
+    assert not output.exists()
+
+
+def test_export_requires_valid_version(tmp_path):
+    script = make_export_project(tmp_path)
+    (tmp_path / 'VERSION').unlink()
+    output = tmp_path / 'dist/archive.tar.gz'
+
+    result = run_export(script, tmp_path, output)
+
+    assert result.returncode == 1
+    assert 'VERSION' in result.stderr
     assert not output.exists()
 
 

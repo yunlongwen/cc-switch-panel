@@ -4,7 +4,7 @@
 
 自托管的 cc-switch 配置管理 Web 面板。Codex 拥有专属模型工作空间、MCP 编辑器和 Skills 管理页面，沿用既有配置数据库。其他 Agent 继续使用已有的 CLI 工作流。
 
-> **许可：** MIT — 见 [LICENSE](LICENSE)。本项目基于 [CC Switch](https://github.com/farion1231/cc-switch)（MIT）构建；第三方组件遵循各自许可，见[第三方声明](THIRD_PARTY_NOTICES.md)。
+> **版本：** 0.1.0（源码预发布） · **许可：** MIT — 见 [LICENSE](LICENSE)。本项目基于 [CC Switch](https://github.com/farion1231/cc-switch)（MIT）构建；第三方组件遵循各自许可，见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## 功能特性
 
@@ -16,6 +16,7 @@
 - 供应商、资源与 Agent 工作流由 cc-switch CLI 支撑，能力以已安装 CLI 的实际功能为边界。
 - Codex 的 MCP 编辑器会遮盖凭据，按服务同步并核对配置文件。Skills 页面分别显示安装、Codex 启用和文件状态，按已安装 CLI 提供的能力开放操作。详见[工具清单](docs/CODEX_TOOLS.md)。
 - 在「工具与扩展 → Skills 技能」中搜索 skills.sh 公共市场，查看来源仓库，并直接选择结果安装到 Codex。
+- 高级工作台按已安装的 cc-switch CLI 生成命令分组；Skills 命令会标明只读、仅 Codex 或共享范围，校验失败时保留输入；写命令超时后会保持锁定，直到只读状态核对成功。
 - 前端自包含构建，不依赖任何外部 CSS / JavaScript CDN。
 - 智谱（BigModel）Responses 兼容：成功响应携带 `"error": null` 字段、`/models` 目录使用 `slug` 字段、失败时原样透传上游错误内容。
 - 可将连接"同步模型"得到的目录推入 Codex 的 `/model` 选择列表（`models.json`），并按连接记录归属；删除连接时自动清理其独占的条目，共享条目保留。

@@ -19,7 +19,7 @@ from runtime_info import load_runtime
 
 ROOT_FILES = (
     'DESIGN.md', 'README.md', 'README_ZH.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md',
-    'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', '.gitignore', '.env.example',
+    'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', 'VERSION', '.gitignore', '.env.example',
     'requirements.txt', 'requirements-dev.txt', 'Makefile', 'app.py', 'runtime_info.py',
     'panel_settings.py', 'model_catalog.py', 'models_json_manager.py', 'codex_diagnostics.py',
     'codex_connection_validation.py', 'skill_marketplace.py', 'runtime-build.json', 'index.html',
@@ -104,7 +104,10 @@ def verify_release(root, files):
         raise ExportError('source release requires the original project LICENSE')
     if 'LICENSE' not in files:
         raise ExportError('source release requires the original project LICENSE')
-    build_id = load_runtime(root).get('build_id')
+    runtime = load_runtime(root)
+    if not runtime.get('version'):
+        raise ExportError('source release requires a valid VERSION file')
+    build_id = runtime.get('build_id')
     if not build_id:
         raise ExportError('frontend build is missing or stale; run python3 scripts/build_frontend.py')
     page = (root / 'index.html').read_text(encoding='utf-8')

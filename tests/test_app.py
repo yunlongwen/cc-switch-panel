@@ -218,8 +218,9 @@ def test_runtime_endpoint_is_a_public_startup_snapshot(client, tmp_path, monkeyp
         r = client.get('/api/runtime')
     assert r.status_code == 200
     data = r.json()
-    assert set(data) == {'ok', 'api_version', 'build_id', 'capabilities'}
+    assert set(data) == {'ok', 'api_version', 'version', 'build_id', 'capabilities'}
     assert data['ok'] and data['api_version'] == 1
+    assert data['version'] is None or __import__('re').fullmatch(r'\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?', data['version'])
     assert data['build_id'] is None or __import__('re').fullmatch('[0-9a-f]{12}', data['build_id'])
     assert data['capabilities'] == {'codex': {
         'model_save': True, 'connection_metadata': True, 'connection_auth': True, 'file_readback': True, 'diagnostics': True,

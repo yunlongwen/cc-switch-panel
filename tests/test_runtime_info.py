@@ -36,7 +36,7 @@ def test_build_covers_backend_shell_and_frontend(tmp_path):
     runtime = runtime_module()
     copy_sources(tmp_path)
     build = runtime.source_build_id(tmp_path)
-    for name in ('app.py', 'models_json_manager.py', 'skill_marketplace.py', 'ui/shell.html', 'static/app.js'):
+    for name in ('VERSION', 'app.py', 'models_json_manager.py', 'skill_marketplace.py', 'ui/shell.html', 'static/app.js'):
         target = tmp_path / name
         old = target.read_bytes()
         target.write_bytes(old + b'\n# changed\n')
@@ -44,8 +44,16 @@ def test_build_covers_backend_shell_and_frontend(tmp_path):
         target.write_bytes(old)
     subprocess.run([sys.executable, str(tmp_path / 'scripts/build_frontend.py')], check=True, capture_output=True)
     manifest = json.loads((tmp_path / 'runtime-build.json').read_text())
-    assert manifest == {'build_id': build}
+    assert manifest == {'build_id': build, 'version': '0.1.0'}
     assert f'name="ccswitch-build" content="{build}"' in (tmp_path / 'index.html').read_text()
+
+
+def test_runtime_exposes_release_version(tmp_path):
+    runtime = runtime_module()
+    copy_sources(tmp_path)
+    assert runtime.load_runtime(tmp_path)['version'] == '0.1.0'
+    (tmp_path / 'VERSION').write_text('not-a-version\n')
+    assert runtime.load_runtime(tmp_path)['version'] is None
 
 
 @pytest.mark.parametrize('manifest', [None, '{', '{}', '{"build_id": "bad"}',

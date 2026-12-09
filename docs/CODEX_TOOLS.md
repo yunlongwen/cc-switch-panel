@@ -19,7 +19,7 @@ This inventory uses the panel's command registry and the help output of cc-switc
 
 ## Acceptance
 
-The Codex workbench distinguishes a read-only `skills list`, `skills disable` for the selected Codex installation, and `skills uninstall` for the shared installation. The confirmation identifies the skill for either write. Review the enabled Agents before confirming a shared uninstall. After a timeout, reread the installation and Codex files before deciding whether to repeat the operation.
+The Codex workbench distinguishes a read-only `skills list`, `skills disable` for the selected Codex installation, and `skills uninstall` for the shared installation. The confirmation identifies the skill for either write. Review the enabled Agents before confirming a shared uninstall. After a timeout, reread the installation and Codex files before deciding whether to repeat the operation. Other timed-out workbench writes stay locked until a read-only state check succeeds.
 
 Use an isolated CLI home, database and Codex directory. Seed an existing MCP server with a credential and an enable flag for another Agent. Edit the server for Codex, verify the flag and stored credential survive, and inspect the Codex file. Induce a synchronization failure and retry the saved settings. A file match verifies configuration only; starting a server or connecting to a remote MCP endpoint is a separate operation.
 

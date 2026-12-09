@@ -19,6 +19,10 @@ The [Codex tools inventory](CODEX_TOOLS.md) maps user tasks to the installed CLI
 
 For each workflow, review the design before implementation and verify the user-visible result through its normal entry point. Source release acceptance is tracked in the [release checklist](RELEASING.md).
 
+## Current focus
+
+The Codex model, tools, MCP and Skills workflows are implemented and version 0.1.0 is recorded. The next milestone is the tagged source pre-release: repeat the archive and deployment checks for the candidate, then publish the release record. Dedicated workspaces for additional Agents remain deferred.
+
 ## Explicitly out of scope until separately designed
 
 - Multi-user accounts, roles, and application-managed authorization.
