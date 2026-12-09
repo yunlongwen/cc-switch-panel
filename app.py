@@ -796,6 +796,90 @@ def save_resource(kind: str, p: Resource, app: str = 'codex'):
     return {'ok': True, 'message': '已保存', 'output': ''}
 
 
+SCOPE_READ_ONLY = {
+    ('skills', 'list'), ('skills', 'discover'), ('skills', 'info'), ('skills', 'check-updates'),
+    ('skills', 'repos', 'list'),
+    ('mcp', 'list'), ('mcp', 'validate'),
+    ('prompts', 'list'), ('prompts', 'current'), ('prompts', 'live'), ('prompts', 'show'),
+    ('prompts', 'templates', 'list'), ('prompts', 'templates', 'show'), ('prompts', 'system', 'show'),
+    ('provider', 'list'), ('provider', 'current'), ('provider', 'speedtest'),
+    ('provider', 'stream-check'), ('provider', 'fetch-models'), ('provider', 'quota'),
+    ('provider', 'usage-query'), ('provider', 'export'),
+    ('auth', 'status'), ('auth', 'list'),
+    ('config', 'show'), ('config', 'path'), ('config', 'validate'), ('config', 'export'),
+    ('config', 'common', 'show'), ('config', 'common', 'format'), ('config', 'common', 'extract'),
+    ('config', 'webdav', 'show'), ('config', 'webdav', 'check-connection'),
+    ('config', 's3', 'show'), ('config', 's3', 'check-connection'),
+    ('config', 'openclaw', 'path'), ('config', 'openclaw', 'health'),
+    ('proxy', 'show'),
+    ('settings', 'show'), ('settings', 'visible-apps', 'show'),
+    ('settings', 'claude-onboarding', 'show'), ('settings', 'claude-plugin', 'show'),
+    ('settings', 'codex-auth-preservation', 'show'), ('settings', 'codex-history', 'show'),
+    ('settings', 'outbound-proxy', 'show'),
+    ('failover', 'show'), ('failover', 'list'), ('failover', 'available'),
+    ('sessions', 'list'), ('sessions', 'show'), ('sessions', 'messages'), ('sessions', 'search'),
+    ('daemon', 'status'), ('daemon', 'logs'),
+    ('env', 'check'), ('env', 'list'), ('env', 'tools'),
+    ('hermes', 'memory', 'show'), ('hermes', 'memory', 'limits'),
+}
+SCOPE_AGENT = {
+    ('skills', 'enable'), ('skills', 'disable'), ('skills', 'set-apps'), ('skills', 'sync'),
+    ('prompts', 'activate'), ('prompts', 'deactivate'), ('prompts', 'import'),
+    ('prompts', 'rename'), ('prompts', 'delete'),
+    ('prompts', 'system', 'edit'), ('prompts', 'system', 'delete'),
+    ('prompts', 'templates', 'create'), ('prompts', 'templates', 'edit'), ('prompts', 'templates', 'delete'),
+    ('provider', 'switch'), ('provider', 'add'), ('provider', 'edit'), ('provider', 'delete'),
+    ('provider', 'duplicate'), ('provider', 'import-live'), ('provider', 'remove-from-config'),
+    ('provider', 'set-default'),
+    ('auth', 'login'), ('auth', 'default'), ('auth', 'remove'), ('auth', 'logout'), ('auth', 'reset-quota'),
+    ('failover', 'enable'), ('failover', 'disable'), ('failover', 'add'), ('failover', 'remove'),
+    ('failover', 'move'), ('failover', 'clear'),
+    ('sessions', 'delete'), ('sessions', 'sync-usage'),
+    ('hermes', 'memory', 'set'), ('hermes', 'memory', 'clear'),
+    ('hermes', 'memory', 'enable'), ('hermes', 'memory', 'disable'),
+    ('deeplink',),
+}
+SCOPE_SHARED = {
+    ('skills', 'install'), ('skills', 'update'), ('skills', 'uninstall'), ('skills', 'import-from-apps'),
+    ('skills', 'repos', 'add'), ('skills', 'repos', 'remove'),
+    ('skills', 'repos', 'enable'), ('skills', 'repos', 'disable'),
+    ('mcp', 'add'), ('mcp', 'edit'), ('mcp', 'delete'), ('mcp', 'enable'),
+    ('mcp', 'disable'), ('mcp', 'set-apps'), ('mcp', 'sync'), ('mcp', 'import'),
+    ('config', 'import'), ('config', 'restore'), ('config', 'reset'), ('config', 'backup'),
+    ('config', 'common', 'set'), ('config', 'common', 'clear'),
+    ('config', 'webdav', 'set'), ('config', 'webdav', 'clear'), ('config', 'webdav', 'upload'),
+    ('config', 'webdav', 'download'), ('config', 'webdav', 'migrate-v1-to-v2'),
+    ('config', 's3', 'set'), ('config', 's3', 'clear'), ('config', 's3', 'upload'),
+    ('config', 's3', 'download'),
+    ('config', 'openclaw', 'dir'), ('config', 'openclaw', 'env'), ('config', 'openclaw', 'tools'),
+    ('config', 'openclaw', 'agents'), ('config', 'openclaw', 'workspace'), ('config', 'openclaw', 'memory'),
+    ('proxy', 'enable'), ('proxy', 'disable'), ('proxy', 'config'), ('proxy', 'serve'),
+    ('settings', 'visible-apps', 'mode'), ('settings', 'visible-apps', 'enable'),
+    ('settings', 'visible-apps', 'disable'), ('settings', 'visible-apps', 'set'),
+    ('settings', 'claude-onboarding', 'skip'), ('settings', 'claude-onboarding', 'require'),
+    ('settings', 'claude-plugin', 'enable'), ('settings', 'claude-plugin', 'disable'),
+    ('settings', 'codex-auth-preservation', 'enable'), ('settings', 'codex-auth-preservation', 'disable'),
+    ('settings', 'codex-history', 'enable'), ('settings', 'codex-history', 'disable'),
+    ('settings', 'codex-history', 'migrate-existing'), ('settings', 'codex-history', 'restore'),
+    ('settings', 'outbound-proxy', 'set'), ('settings', 'outbound-proxy', 'clear'),
+    ('daemon', 'start'), ('daemon', 'stop'),
+}
+SCOPE_SUMMARY = {
+    'read_only': '只读查询，不会修改配置',
+    'agent': '仅影响当前 Agent',
+    'shared': '共享资源或全局设置，可能影响多个 Agent',
+    'unknown': '无法确定影响范围，请核对 CLI 原生帮助',
+}
+
+
+def command_scope(path):
+    for scope, paths in (('read_only', SCOPE_READ_ONLY), ('agent', SCOPE_AGENT),
+                         ('shared', SCOPE_SHARED)):
+        if path in paths:
+            return scope, SCOPE_SUMMARY[scope]
+    return 'unknown', SCOPE_SUMMARY['unknown']
+
+
 @functools.lru_cache(maxsize=512)
 def command_help(path: tuple):
     if path and (path[0] not in GROUPS or len(path) > 5 or any(not re.fullmatch(r'[a-z][a-z0-9-]*', x) for x in path)):
