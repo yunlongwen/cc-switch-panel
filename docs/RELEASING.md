@@ -42,11 +42,20 @@ The extracted checks exercise the backend import, UI build and tests. For instal
 
 ## Before a deployment
 
-- [ ] Configure a dedicated service identity and external environment file.
-- [ ] Verify the panel points to the intended existing cc-switch database and Codex home.
-- [ ] Review filesystem ownership, backup retention, reverse-proxy authentication and TLS.
-- [ ] Keep Uvicorn on loopback with one worker.
-- [ ] Run `make doctor` under the service identity and `make check` against the release source.
-- [ ] Restart using the host's service manager and query the authenticated runtime/state endpoints.
-- [ ] Verify responsive layout and keyboard behavior in a real browser.
-- [ ] Confirm data persistence without exposing credential values.
+- [x] Configure a dedicated service identity and external environment file.
+- [x] Verify the panel points to the intended existing cc-switch database and Codex home.
+- [x] Review filesystem ownership, backup retention, reverse-proxy authentication and TLS.
+- [x] Keep Uvicorn on loopback with one worker.
+- [x] Run `make doctor` under the service identity and `make check` against the release source.
+- [x] Restart using the host's service manager and query the authenticated runtime/state endpoints.
+- [x] Verify responsive layout and keyboard behavior in a real browser.
+- [x] Confirm data persistence without exposing credential values.
+
+## Deployment record (2026-12-09)
+
+- Live service runs as `ccswitch` with `/etc/ccswitch-panel/panel.env`.
+- The cc-switch database and Codex home remain in place under `/root`; ownership was transferred to `ccswitch` so the panel and CLI use the same installation.
+- Backups are written to `/root/.local/state/ccswitch-panel/backups`, owned by `ccswitch` with mode `0700`; the parent directory is also mode `0700`.
+- Systemd hardening includes `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=full`, `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectControlGroups`, `RestrictSUIDSGID`, `LockPersonality`, and `UMask=0077`.
+- Verified: `make doctor` as `ccswitch`; a temporary instance on port 9821 served runtime, state and Skills; the live restart on 9820 serves version `0.1.0` build `839990487b8b`; switching to the current provider succeeded and the Codex config remained intact; desktop 1440 and mobile 390 browser checks passed, including keyboard navigation.
+- The external reverse proxy still requires authentication; anonymous requests return `401`, and TLS verification passes.

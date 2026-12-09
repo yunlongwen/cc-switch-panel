@@ -18,6 +18,9 @@ ProtectSystem=strict
 # Replace the Codex path if CODEX_HOME is different; supported Codex save/apply
 # operations need write access to the configured config.toml.
 ReadWritePaths=/var/lib/ccswitch /home/ccswitch/.codex
+# For an existing installation under an administrator home, keep the data in
+# place, transfer ownership to the service account, and use ProtectSystem=full
+# or explicit ReadWritePaths for the database, Codex home and backup directory.
 
 [Install]
 WantedBy=multi-user.target
