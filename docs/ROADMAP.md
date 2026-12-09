@@ -21,7 +21,7 @@ For each workflow, review the design before implementation and verify the user-v
 
 ## Current focus
 
-Version 0.1.0 is published as a tagged source pre-release and deployed from build `839990487b8b`. The next milestone is broader workbench write safety: extend scope-aware confirmation and timeout readback beyond Skills actions to the remaining CLI-backed write commands. Dedicated workspaces for additional Agents remain deferred.
+Version 0.1.0 is published as a tagged source pre-release and deployed from build `9d20802f75aa`. Workbench write commands now show target and impact scope before confirmation, and timed-out writes require a read-only state check. The next milestone is release automation and broader CI/browser acceptance. Dedicated workspaces for additional Agents remain deferred.
 
 ## Explicitly out of scope until separately designed
 

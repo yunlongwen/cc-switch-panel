@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Workbench write commands now show the target and impact scope (current Agent, shared, or unknown) before confirmation. Timed-out writes stay locked until a read-only state check succeeds for all command groups.
+
 ## 0.1.0 - 2026-12-09
 
 Initial source pre-release.
