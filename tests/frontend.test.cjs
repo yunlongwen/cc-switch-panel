@@ -153,13 +153,17 @@ vm.runInContext(fs.readFileSync('static/app.js','utf8'),context);
  const skillRow={id:'shared:folder',directory:'folder',name:'Shared Sample',enabled_codex:true,other_apps:['claude'],live_status:'present',source_status:'present'};
  const commandRequests=[];
  let commandStatus=504,failCommandReadback=false,commandInventoryRows=[skillRow];
+ let mcpRows=[{id:'demo-mcp',name:'Demo MCP'}],promptRows=[{id:'review',name:'Review'}];
  context.fetch=async(path,options={})=>{
   commandRequests.push([path,options.body&&JSON.parse(options.body)]);
   if(path.startsWith('/api/codex/skills?')){
    if(failCommandReadback&&commandRequests.length>1)return {ok:false,status:503,json:async()=>({error:'unavailable'})};
    return {ok:true,json:async()=>({ok:true,items:commandInventoryRows})};
   }
-  if(path.startsWith('/api/state?'))return {ok:true,json:async()=>({ok:true,providers:[{id:'safe-id'}]})};
+  if(path.startsWith('/api/codex/mcp?'))return {ok:true,json:async()=>({ok:true,items:mcpRows})};
+  if(path.startsWith('/api/resources/mcp?'))return {ok:true,json:async()=>({ok:true,items:mcpRows})};
+  if(path.startsWith('/api/resources/prompts?'))return {ok:true,json:async()=>({ok:true,items:promptRows})};
+  if(path.startsWith('/api/state?'))return {ok:true,json:async()=>({ok:true,providers:[{id:'safe-id',name:'Safe Provider'},{id:'glm',name:'GLM'}]})};
   if(commandStatus===504)return {ok:false,status:504,json:async()=>({error:'timeout'})};
   if(commandStatus===400)return {ok:false,status:400,json:async()=>({error:'参数无效',field:'<SPEC>'})};
   if(commandStatus===201){commandInventoryRows=[];return {ok:true,json:async()=>({ok:true,stage:'verified'})}}
@@ -250,6 +254,78 @@ vm.runInContext(fs.readFileSync('static/app.js','utf8'),context);
  assert(!commandSubmit.disabled,'a successful state read may unlock another attempt');
  assert.equal(commandRequests.filter(([,body])=>body).length,writesBeforeReadback,'reading state must not repeat the write');
  assert(commandRequests.some(([path])=>path.startsWith('/api/state?')),'the state check reads the panel state endpoint');
+ // Scope-aware confirmation for non-Skills write commands.
+ commandStatus=200;
+ commandForm.querySelectorAll=()=>[specInput];
+ vm.runInContext("commandPath=['mcp','delete'];commandInfo={scope:'shared',scope_summary:'共享资源或全局设置，可能影响多个 Agent',fields:[{name:'<ID>',value:true,required:true,positional:true}]};renderCommands()",context);
+ specInput.dataset.field='<ID>';specInput.value='demo-mcp';
+ const mcpDelete=submitCommand();
+ await new Promise(r=>setTimeout(r,0));
+ assert.match(element('#confirm-description').textContent,/共享/);
+ assert.match(element('#confirm-description').textContent,/Demo MCP · demo-mcp/);
+ vm.runInContext('settleConfirm(true)',context);
+ await mcpDelete;
+ assert.equal(element('#result-output').textContent,'list output');
+
+ vm.runInContext("commandPath=['prompts','activate'];commandInfo={scope:'agent',scope_summary:'仅影响当前 Agent',fields:[{name:'<ID>',value:true,required:true,positional:true}]};renderCommands()",context);
+ specInput.value='review';
+ const promptActivate=submitCommand();
+ await new Promise(r=>setTimeout(r,0));
+ assert.match(element('#confirm-description').textContent,/仅当前 Agent/);
+ assert.match(element('#confirm-description').textContent,/Review · review/);
+ vm.runInContext('settleConfirm(true)',context);
+ await promptActivate;
+
+ vm.runInContext("commandPath=['skills','install'];commandInfo={scope:'shared',scope_summary:'共享资源或全局设置，可能影响多个 Agent',fields:[{name:'<SPEC>',value:true,required:true,positional:true}]};renderCommands()",context);
+ specInput.dataset.field='<SPEC>';specInput.value='owner/repo:demo';
+ const skillInstall=submitCommand();
+ await new Promise(r=>setTimeout(r,0));
+ assert.match(element('#confirm-description').textContent,/共享安装/);
+ assert.match(element('#confirm-description').textContent,/owner\/repo:demo/);
+ vm.runInContext('settleConfirm(true)',context);
+ await skillInstall;
+
+ vm.runInContext("commandPath=['skills','update'];commandInfo={scope:'shared',scope_summary:'共享资源或全局设置，可能影响多个 Agent',fields:[{name:'<SPEC>',value:true,required:true,positional:true}]};renderCommands()",context);
+ commandInventoryRows=[skillRow];specInput.value='folder';
+ const skillUpdate=submitCommand();
+ await new Promise(r=>setTimeout(r,0));
+ assert.match(element('#confirm-description').textContent,/Shared Sample/);
+ assert.match(element('#confirm-description').textContent,/Claude/);
+ vm.runInContext('settleConfirm(true)',context);
+ await skillUpdate;
+
+ vm.runInContext("commandPath=['config','import'];commandInfo={scope:'shared',scope_summary:'共享资源或全局设置，可能影响多个 Agent',fields:[{name:'<FILE>',value:true,required:true,positional:true}]};renderCommands()",context);
+ specInput.dataset.field='<FILE>';specInput.value='/tmp/backup.json';
+ const configImport=submitCommand();
+ await new Promise(r=>setTimeout(r,0));
+ assert.match(element('#confirm-description').textContent,/共享/);
+ assert.match(element('#confirm-description').textContent,/\/tmp\/backup\.json/);
+ vm.runInContext('settleConfirm(true)',context);
+ await configImport;
+
+ vm.runInContext("commandPath=['settings','language'];commandInfo={scope:'unknown',scope_summary:'无法确定影响范围，请核对 CLI 原生帮助',fields:[]};renderCommands()",context);
+ const unknownCommand=submitCommand();
+ await new Promise(r=>setTimeout(r,0));
+ assert.match(element('#confirm-description').textContent,/范围未知/);
+ vm.runInContext('settleConfirm(true)',context);
+ await unknownCommand;
+ // A timed-out non-Skills write also stays locked until a read-only state check.
+ commandStatus=504;
+ vm.runInContext("commandPath=['config','import'];commandInfo={scope:'shared',scope_summary:'共享资源或全局设置，可能影响多个 Agent',fields:[{name:'<FILE>',value:true,required:true,positional:true}]};renderCommands()",context);
+ specInput.dataset.field='<FILE>';specInput.value='/tmp/backup.json';
+ const configTimeout=submitCommand();
+ await new Promise(r=>setTimeout(r,0));
+ vm.runInContext('settleConfirm(true)',context);
+ await configTimeout;
+ assert.match(element('#command-feedback').textContent,/结果待核对/);
+ assert.equal(commandSubmit.disabled,true,'a timed-out config write must not be immediately repeatable');
+ assert.equal(element('#command-readback').hidden,false);
+ const writesBeforeConfigReadback=commandRequests.filter(([,body])=>body).length;
+ await vm.runInContext("readCommandState(document.querySelector('#command-form'))",context);
+ assert(!commandSubmit.disabled,'a successful config state read may unlock another attempt');
+ assert.equal(commandRequests.filter(([,body])=>body).length,writesBeforeConfigReadback,'reading config state must not repeat the write');
+ assert.match(element('#command-feedback').textContent,/请核对配置页面/);
+ commandStatus=200;
  element('#result').close();context.fetch=originalFetch;
  vm.runInContext("selected='claude';page='models';renderAgentOverview()",context);
  assert(element('#content').innerHTML.includes('专属体验逐步完善'));

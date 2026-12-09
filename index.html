@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#f7f7fa">
 <title>CC Switch Panel · Agent 工作空间</title>
-<meta name="ccswitch-build" content="c9f042de6da4">
+<meta name="ccswitch-build" content="9d20802f75aa">
 <meta name="ccswitch-version" content="0.1.0">
 <style>
 /* CC Switch Workspace — product UI, 8 px spacing, local assets only. */
@@ -584,12 +584,21 @@ function draftChanged(){editorReceipt=null;editorValidationSeq++;const status=$(
 async function fetchDraftModels(){const seq=++editorValidationSeq,values=draftValues(),status=$('#draft-status');editorReceipt=null;status.hidden=false;status.textContent='正在获取模型目录…';try{const result=await api('/api/codex/connections/models',{method:'POST',body:JSON.stringify(values)});if(seq!==editorValidationSeq||!$('#editor').open||editor.app!==selected)return;editorModels=result.models||[];$('#codex-draft-models').innerHTML=editorModels.map(model=>`<option value="${esc(model)}"></option>`).join('');status.textContent=editorModels.length?`获取到 ${editorModels.length} 个模型；也可以手动输入模型 ID。`:'服务未返回模型目录，请手动填写模型 ID。'}catch(error){if(seq!==editorValidationSeq||!$('#editor').open)return;editorModels=[];status.textContent='获取模型失败，请检查地址与凭据，或手动填写模型 ID。'}}
 async function validateDraft(values){const seq=editorValidationSeq;const result=await api('/api/codex/connections/validate',{method:'POST',body:JSON.stringify({...values,models:editorModels})});if(seq!==editorValidationSeq||JSON.stringify(values)!==JSON.stringify(draftValues()))throw new Error('连接字段已变化，请重新检测');editorReceipt=result.receipt;return result}
 function resourceEditor(id){if(managedResource()){if(page==='mcp')openCodexMcp(id);return}const r=items.find(x=>x.id===id)||{};const mcp=page==='mcp';openEditor(id?'编辑'+(mcp?' MCP 服务':'提示词'):'新增'+(mcp?' MCP 服务':'提示词'),`<div class="form-row"><div>${field('id','唯一标识',r.id||'','text',`required ${id?'readonly':''} pattern="[a-zA-Z0-9_.:/-]+"`)}</div><div>${field('name','名称',r.name||'','text','required')}</div></div>`+field('description','描述',r.description||'')+(mcp?area('config','MCP 服务配置 JSON',JSON.stringify(r.server_config||{command:'npx',args:['-y','@modelcontextprotocol/server-filesystem','/path/to/workspace']},null,2))+`<label>为以下 Agent 启用</label><div class="checks">${state.agents.filter(a=>a.id!=='open-claw').map(a=>`<label><input type="checkbox" name="apps" value="${esc(a.id)}" ${r['enabled_'+a.id.replaceAll('-','')]?'checked':''}>${esc(a.name)}</label>`).join('')}</div><p class="form-hint">OpenClaw 的原生 MCP 配置请使用配置工作台。密钥占位符保持原值。</p>`:area('content','提示词内容',r.content||'',15)),{kind:page,id})}
+const scopeLabels={read_only:'只读',agent:'仅当前 Agent',shared:'共享，可能影响多个 Agent',unknown:'范围未知'};
 function commandIntent(){
-  const command=commandPath.join('/');
-  if(command==='skills/list')return {title:'查看已安装技能？',label:'查询技能',description:'只读查询已安装技能，不会修改配置。'};
-  if(selected==='codex'&&command==='skills/disable')return {title:'仅为 Codex 停用技能？',label:'为 Codex 停用',description:'仅为 Codex 停用目标技能，保留共享安装和其他 Agent 的启用状态。',skill:true};
-  if(selected==='codex'&&command==='skills/uninstall')return {title:'卸载共享技能？',label:'卸载共享安装',description:'移除目标技能的共享安装。正在使用它的 Agent 都可能受影响。',skill:true,shared:true};
-  return {title:'执行高级配置命令？',label:'执行 '+commandPath.at(-1),description:'此命令直接作用于服务器，请核对 CLI 原生帮助中的影响范围。'};
+  const command=commandPath.join('/'),scope=commandInfo?.scope||'unknown';
+  if(command==='skills/list')return {title:'查看已安装技能？',label:'查询技能',description:'只读查询已安装技能，不会修改配置。',scope:'read_only'};
+  if(selected==='codex'&&command==='skills/disable')return {title:'仅为 Codex 停用技能？',label:'为 Codex 停用',description:'仅为 Codex 停用目标技能，保留共享安装和其他 Agent 的启用状态。',scope:'agent',skill:true};
+  if(selected==='codex'&&command==='skills/uninstall')return {title:'卸载共享技能？',label:'卸载共享安装',description:'移除目标技能的共享安装。正在使用它的 Agent 都可能受影响。',scope:'shared',skill:true,shared:true};
+  if(selected==='codex'&&command==='skills/install')return {title:'安装共享技能？',label:'安装技能',description:'将技能安装到服务器共享技能库（共享安装），并为 Codex 启用。',scope:'shared'};
+  if(selected==='codex'&&command==='skills/update')return {title:'更新共享技能？',label:'更新技能',description:'更新服务器上的共享技能安装。正在使用它的 Agent 都可能受影响。',scope:'shared',skill:true,skillOptional:true,shared:true,allTarget:'全部可更新技能'};
+  if(selected==='codex'&&command==='skills/enable')return {title:'为 Codex 启用技能？',label:'为 Codex 启用',description:'仅为 Codex 启用目标技能，不改变其他 Agent 的启用状态。',scope:'agent',skill:true};
+  if(selected==='codex'&&command==='skills/sync')return {title:'同步 Codex 技能？',label:'同步技能',description:'将已启用的技能同步到 Codex 技能目录。',scope:'agent',skill:true,skillOptional:true,allTarget:'全部已启用技能'};
+  if(selected==='codex'&&command==='skills/set-apps')return {title:'替换技能的 Agent 范围？',label:'替换 Agent 范围',description:'替换目标技能在各 Agent 的启用范围，可能影响多个 Agent。',scope:'shared',skill:true,shared:true};
+  if(scope==='read_only')return {title:'执行只读命令？',label:'执行 '+commandPath.at(-1),description:'只读查询，不会修改配置。',scope};
+  if(scope==='agent')return {title:'执行当前 Agent 的写命令？',label:'执行 '+commandPath.at(-1),description:'此命令会修改当前 Agent 的配置。',scope};
+  if(scope==='shared')return {title:'执行共享写命令？',label:'执行 '+commandPath.at(-1),description:'此命令会修改共享资源或全局设置。',scope,shared:true};
+  return {title:'执行未分类命令？',label:'执行 '+commandPath.at(-1),description:'无法确定影响范围，请核对 CLI 原生帮助中的参数与影响。',scope:'unknown'};
 }
 function commandFeedback(message){
   const feedback=$('#command-feedback');
@@ -604,6 +613,33 @@ async function commandInventory(){
 function commandSkillAgents(item){
   const names=(item.other_apps||[]).map(id=>state.agents.find(a=>a.id===id)?.name||id);
   return [...(item.enabled_codex?['Codex']:[]),...names].join('、')||'无';
+}
+async function commandTarget(values){
+  const positional=commandInfo.fields.find(f=>f.positional)?.name;
+  const rawValue=values[positional]||values['--id']||values['--name']||values['--provider']||'';
+  const raw=(Array.isArray(rawValue)?rawValue[0]:rawValue).trim();
+  if(!raw)return '';
+  const group=commandPath[0];
+  try{
+    if(group==='provider'){
+      const data=await api('/api/state',{},selected);
+      const item=(data.providers||[]).find(row=>row.id===raw);
+      return item?`${item.name} · ${item.id}`:raw+'（名称读取失败）';
+    }
+    if(group==='mcp'){
+      const data=await api(selected==='codex'?'/api/codex/mcp':'/api/resources/mcp',{},selected);
+      const item=(data.items||[]).find(row=>row.id===raw);
+      return item?`${item.name} · ${item.id}`:raw+'（名称读取失败）';
+    }
+    if(group==='prompts'){
+      const data=await api('/api/resources/prompts',{},selected);
+      const item=(data.items||[]).find(row=>row.id===raw);
+      return item?`${item.name} · ${item.id}`:raw+'（名称读取失败）';
+    }
+  }catch(error){
+    return raw+'（名称读取失败）';
+  }
+  return raw;
 }
 async function commandStateSummary(){
   const group=commandPath[0],target=selected;
@@ -624,7 +660,9 @@ async function commandStateSummary(){
     return '当前服务连接共 '+((data.providers||[]).length)+' 个';
   }
   const data=await api('/api/state',{},target);
-  return '面板状态已刷新';
+  const hints={config:'请核对配置页面',proxy:'请核对本地代理状态',settings:'请核对偏好设置',auth:'请核对账号状态',failover:'请核对故障转移队列',sessions:'请核对会话列表',daemon:'请核对守护进程状态',env:'请核对环境检查结果',deeplink:'请核对资源页面'};
+  if(group==='failover')return '当前服务连接共 '+((data.providers||[]).length)+' 个；'+hints.failover;
+  return '面板状态已刷新'+(hints[group]?'；'+hints[group]:'');
 }
 async function readCommandState(form){
   const check=form.commandCheck;
@@ -700,20 +738,31 @@ async function submitWorkbenchCommand(form){
     let description=selectedName()+' · cc-switch '+path.join(' ')+'\n'+intent.description;
     if(intent.skill){
       const spec=(values[positional]||'').trim();
-      if(!spec||spec.startsWith('-'))return invalid(positional,'请输入已安装技能的 ID 或目录名。');
-      if(!intent.shared&&values['--apps']&&values['--apps'].trim()!=='codex')return invalid('--apps','仅支持为 Codex 停用，请填写 codex 或留空。');
-      const inventory=await commandInventory();
-      if(!current())return;
-      const matches=inventory.filter(row=>row.id===spec||row.directory===spec);
-      if(!matches.length)return invalid(positional,'当前清单中找不到此技能，请核对 ID 或目录名。');
-      skill=matches[0];
-      if(matches.length>1||inventory.some(row=>row!==skill&&row.directory===skill.id)){
-        return invalid(positional,'技能目录或 ID 匹配多个安装记录，请核对目标。');
+      if(!spec){
+        if(!intent.skillOptional)return invalid(positional,'请输入已安装技能的 ID 或目录名。');
+        description+='\n目标：'+intent.allTarget;
+      }else{
+        if(spec.startsWith('-'))return invalid(positional,'请输入已安装技能的 ID 或目录名。');
+        if(!intent.shared&&values['--apps']&&values['--apps'].trim()!=='codex')return invalid('--apps','仅支持为 Codex 停用，请填写 codex 或留空。');
+        const inventory=await commandInventory();
+        if(!current())return;
+        const matches=inventory.filter(row=>row.id===spec||row.directory===spec);
+        if(!matches.length)return invalid(positional,'当前清单中找不到此技能，请核对 ID 或目录名。');
+        skill=matches[0];
+        if(matches.length>1||inventory.some(row=>row!==skill&&row.directory===skill.id)){
+          return invalid(positional,'技能目录或 ID 匹配多个安装记录，请核对目标。');
+        }
+        values[positional]=skill.id;
+        description+='\n目标：'+skill.name+' · '+skill.id+'\n已启用 Agent：'+commandSkillAgents(skill);
       }
-      values[positional]=skill.id;
-      description+='\n目标：'+skill.name+' · '+skill.id+'\n已启用 Agent：'+commandSkillAgents(skill);
+    }else if(intent.scope!=='read_only'){
+      const target=await commandTarget(values);
+      if(!current())return;
+      description+='\n目标：'+(target||'当前 Agent');
     }
-    if(!await ask(intent.title,description,intent.label,intent.shared)||!current())return;
+    if(intent.scope!=='read_only')description+='\n影响范围：'+scopeLabels[intent.scope];
+    const dangerous=/delete|uninstall|reset|clear|remove|logout|stop|restore/i.test(commandPath.at(-1));
+    if(!await ask(intent.title,description,intent.label,intent.shared||dangerous)||!current())return;
     let message,removalVerified=false;
     try{
       const response=await post('/api/commands',{path,values,confirmed:true},app);
@@ -753,7 +802,7 @@ function renderCommands(){const info=commandInfo;
   const visibleGroups=commandPath.length?(info.groups||[commandPath[0]]):(info.commands||[]).map(c=>c.name);
   $('#content').innerHTML=`<div class="workbench"><div class="group-tabs">${Object.entries(groups).filter(([key])=>visibleGroups.includes(key)).map(([key,label])=>`<button data-open-group="${key}" class="${commandPath[0]===key?'selected':''}">${label}</button>`).join('')}</div><div class="command-breadcrumb"><button data-depth="0">全部功能</button>${commandPath.map((s,i)=>`<span>›</span><button data-depth="${i+1}">${esc(s)}</button>`).join('')}</div>${info.commands?.length?`<div class="command-grid">${info.commands.map(c=>`<button class="command-card" data-command="${esc(c.name)}"><b>${esc(c.name)} ↗</b><span>${esc(c.description||groups[c.name]||'')}</span></button>`).join('')}</div>`:commandPath.length?renderCommandForm(info):'<p class="notice">当前 CLI 没有可用的工作台命令。</p>'}${info.help?`<details class="help-details"><summary>查看 CLI 原生帮助 · 参数说明与取值范围</summary><pre>${esc(info.help)}</pre></details>`:''}</div><div class="hint">ⓘ 工作台基于已安装 CLI 的 --help 生成，按需展开。需要终端输入的登录或交互命令不会在后台执行。</div>`}
 function renderCommandForm(info){if(commandPath.join('/')==='auth/login')return selected==='codex'?`<div class="notice">使用 cc-switch 原生设备授权连接 ChatGPT 账号，授权过程会在本页显示进度。</div>${field('account_id','重新授权账号 ID（可选，留空则添加账号）')}<button id="start-login" class="primary" style="margin-top:18px">连接 ChatGPT 账号 ↗</button>`:'<div class="notice">请先切换到 Codex Agent，再进行 ChatGPT 设备授权。</div>';if(info.interactive)return `<div class="notice">此命令需要交互终端。供应商、MCP 和提示词的新增 / 编辑请使用侧栏可视化页面；OAuth 登录或长期运行命令需在服务器终端操作。</div>`;const intent=commandIntent();
-  return `<form id="command-form" data-command-path="${esc(commandPath.join('/'))}" data-command-app="${esc(selected)}" class="command-form"><p class="form-hint">当前 Agent：${esc(state.agents.find(a=>a.id===selected)?.name)} · 参数取值请参阅下方原生帮助</p><p id="command-scope" class="form-hint">${esc(intent.description)}</p>${info.fields.map((f,i)=>f.value?`<label for="cmd-${i}">${esc(f.name)} ${f.required?'*':''}</label>${/snippet|json|config|content/i.test(f.name)?`<textarea id="cmd-${i}" data-field="${esc(f.name)}" ${f.required?'required':''} rows="5"></textarea>`:`<input id="cmd-${i}" data-field="${esc(f.name)}" placeholder="${esc(f.placeholder||f.description)}" ${f.required?'required':''} ${/key|token|password|secret/i.test(f.name)?'type="password" autocomplete="new-password"':''}>`}<p class="form-hint">${esc(f.description)}</p>`:`<label><input type="checkbox" data-field="${esc(f.name)}"> ${esc(f.name)} <span class="muted">${esc(f.description)}</span></label>`).join('')}<div id="command-feedback" class="notice" role="status" hidden></div><button id="command-status-page" type="button" hidden>打开资源页面核对状态</button><button id="command-readback" type="button" hidden>重新读取状态</button><button class="primary" type="submit">${esc(intent.label)} ↗</button></form>`}
+  return `<form id="command-form" data-command-path="${esc(commandPath.join('/'))}" data-command-app="${esc(selected)}" class="command-form"><p class="form-hint">当前 Agent：${esc(state.agents.find(a=>a.id===selected)?.name)} · 参数取值请参阅下方原生帮助</p><p id="command-scope" class="form-hint">${esc(intent.description)}${info.scope_summary?' '+esc(info.scope_summary):''}</p>${info.fields.map((f,i)=>f.value?`<label for="cmd-${i}">${esc(f.name)} ${f.required?'*':''}</label>${/snippet|json|config|content/i.test(f.name)?`<textarea id="cmd-${i}" data-field="${esc(f.name)}" ${f.required?'required':''} rows="5"></textarea>`:`<input id="cmd-${i}" data-field="${esc(f.name)}" placeholder="${esc(f.placeholder||f.description)}" ${f.required?'required':''} ${/key|token|password|secret/i.test(f.name)?'type="password" autocomplete="new-password"':''}>`}<p class="form-hint">${esc(f.description)}</p>`:`<label><input type="checkbox" data-field="${esc(f.name)}"> ${esc(f.name)} <span class="muted">${esc(f.description)}</span></label>`).join('')}<div id="command-feedback" class="notice" role="status" hidden></div><button id="command-status-page" type="button" hidden>打开资源页面核对状态</button><button id="command-readback" type="button" hidden>重新读取状态</button><button class="primary" type="submit">${esc(intent.label)} ↗</button></form>`}
 async function beginLogin(){const r=await post('/api/auth/login',{account_id:$('#f-account_id').value.trim()});loginJob=r.job_id;$('#login-output').textContent='正在启动设备授权…';$('#login-status').textContent='等待授权';$('#cancel-login').hidden=false;$('#close-login').hidden=true;$('#login-dialog').showModal();pollLogin()}
 async function pollLogin(){if(!loginJob)return;try{const r=await api('/api/jobs/'+loginJob);$('#login-output').textContent=r.output||'等待 cc-switch 返回设备授权信息…';if(r.status!=='running'){$('#login-status').textContent={done:'账号已连接',failed:'登录未完成',cancelled:'已取消'}[r.status]||r.status;$('#cancel-login').hidden=true;$('#close-login').hidden=false;return}loginTimer=setTimeout(pollLogin,1500)}catch(e){$('#login-output').textContent=e.message;$('#cancel-login').hidden=true;$('#close-login').hidden=false}}
 
